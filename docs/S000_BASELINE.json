@@ -1,0 +1,17 @@
+{
+  "status": "SYNC_INCOMPLETE",
+  "baseline": {
+    "version": "1.1",
+    "approved": true,
+    "drive_id": "1sUttAbnTWhgh70p-zM9GhIr5XC3IWeGA",
+    "sha256": "563935054f52206022e95fa7e63de669146b16b372d3e0a4ebde41491fc0de30"
+  },
+  "partial_archive": {
+    "drive_id": "1I3w34kfoY2dezAAEI1A8HxVvBHPOueYV",
+    "sha256": "6576560eb82ec4ab47ddbaf926d3d2afff4634be5dfc76eddc82fde0dabe8b08",
+    "source_entries_verified": 30,
+    "local_tests_passed": 19,
+    "windows_acceptance": "NOT_RUN",
+    "source_commit": null
+  }
+}
