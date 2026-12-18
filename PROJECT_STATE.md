@@ -1,21 +1,13 @@
 # PROJECT STATE — X-Trust FINAL
 
-- **Recorded on:** 2026-12-18
-- **S000 baseline:** Approved by project owner; specification version v1.1, frozen in scope.
-- **Baseline binary/hash archival:** Pending upload and SHA-256 verification in the designated Drive folder.
-- **Current phase:** S001A — Native Windows Foundation.
-- **S001A implementation:** NOT STARTED / NOT ACCEPTED.
-- **Target repository:** `umutozdemirgithub/X_Trust_FINAL` (`main`).
-- **Target Drive folder:** `1iAwE7UXhqkZ57tj1UQmy0ECnfcTAnqhR`.
-- **Latest accepted implementation commit:** NONE (repository bootstrap is administrative, not a software acceptance checkpoint).
-- **Windows native test:** NOT RUN.
-- **Release status:** NO-GO.
+- Date: 2026-12-18
+- S000 v1.1: FROZEN, archived and hash verified.
+- S001A: ACCEPTED (native foundation automated scope only).
+- Accepted source commit: cc40e5c3128ec8f1878fb9336016eee19cae0bc7
+- Accepted source tree: ffc509652b4026dba8b2432561c1a3211f6794e4
+- Windows acceptance: 103 passed, 2 skipped; five stages PASS.
+- Recovery: see checkpoint.json for immutable Drive artifacts and hashes.
+- Next phase: S001B — CSV, EDA, leakage-safe preprocessing, regression, comparison, PFI and PDF.
+- Product release: NO-GO. Quality score not measured. Physical second-PC test and visual review remain pending.
 
-## Next action
-1. Archive the approved S000 specification v1.1 in Drive with immutable name and SHA-256.
-2. Build S001A from scratch: layered architecture, PySide6 shell, task/worker/cancellation infrastructure, logs/configuration, diagnostics, tests, packaging entry points and provenance.
-3. Conduct independent Windows acceptance; produce source manifest, test evidence, rollback and Drive archive.
-4. Record accepted Git commit + Drive artifact IDs and SHA-256 in the next state update **only after** validation.
-
-## Critical safety rules
-Never overwrite an accepted checkpoint silently; never force-push; never commit secrets, personal data, raw datasets, virtual environments, generated EXE, or machine-local configuration.
+Never force-push or overwrite accepted source. This metadata commit is not the tested source commit. Restore the exact accepted source SHA in checkpoint.json.
