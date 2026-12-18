@@ -1,0 +1,57 @@
+{
+  "date": "2026-12-18",
+  "phase": "S001B-02-C",
+  "checkpoint": "Scientific Pipeline & Leakage Control",
+  "status": "FUNCTIONALLY_ACCEPTED_FROZEN",
+  "release_status": "NO-GO — complete product not released",
+  "repository": "umutozdemirgithub/X_Trust_FINAL",
+  "branch": "phase/s001b-02-c",
+  "accepted_source_commit": "fb3e808acba962915d0db15eed66436467753266",
+  "accepted_source_tree": "f86402019e645f9640ba4e70c0fe247c32a35c9e",
+  "parent_checkpoint_commit": "8d7d451ef2c8e1f617ca39e5d808fd24cd570361",
+  "source": {
+    "file": "X_TRUST_S001B_02_C_SCIENTIFIC_PIPELINE.zip",
+    "size_bytes": 172429,
+    "sha256": "795d72109adcf8d83cbb08c502859d227809ad51874d557e32dfb8adfe41030c",
+    "drive_id": "1a44t2eDZ2334IKLnC7aakDhCtL0Hs3kP",
+    "drive_sha256_verified": true,
+    "git_tree_verified_against_zip": true,
+    "file_count": 180
+  },
+  "physical_acceptance": {
+    "passed": 23,
+    "failed": 0,
+    "scores": {
+      "dark": 8,
+      "light": 8,
+      "validation_ui": 8
+    },
+    "provenance": "Owner-reported Windows physical tests in chat",
+    "evidence_drive_id": "1TBiSOCzeQG-gcuUUxDiQcsOLVRMqdqjg",
+    "evidence_sha256": "e265012b93db62c95ea04e0b2f6456b7f87bb96ba93ca91fc5dca766f63e49c9",
+    "drive_sha256_verified": true
+  },
+  "local_validation": {
+    "targeted_tests_passed": 66,
+    "qt": "6.8.3",
+    "environment": "Linux offscreen",
+    "architecture": "PASS",
+    "qml_demo": "PASS",
+    "scientific_dashboard": "PASS",
+    "advanced_chart": "PASS",
+    "preprocessing": "PASS",
+    "advanced_preprocessing": "PASS",
+    "scientific_pipeline": "PASS"
+  },
+  "limitations": [
+    "Owner-reported acceptance only; no raw Windows log or independent second PC evidence",
+    "Visual score 8/10",
+    "Multivariate KNN backend supports up to four predictors; UI exposes two; donors are complete cases",
+    "Fitted JSON supports reusable stateless transformations, not ordered fill. KNN artifacts may contain donor values; handle as sensitive data. SHA-256 self-check is not authentication.",
+    "Timestamp validation requires ordered ISO timestamps; does not silently reorder data. Leakage Auditor flags heuristic risks, not a guarantee.",
+    "Fold plans are not actual model training or metrics; fold-specific fitting is still required.",
+    "Not a complete product release"
+  ],
+  "next_phase_proposed": "S001B-03-A — Scientific Model Training Foundation (baseline regression/classification, leakage-safe split and fold-specific fitting, metrics and reproducible experiment records)",
+  "recovery": "Download source ZIP from Drive, verify SHA-256, extract into new folder, INSTALL.bat, TEST_S001B_02_C.bat, START_QML.bat. Exact source commit is separate from checkpoint metadata commit. Never force-push."
+}
