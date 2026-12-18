@@ -16,6 +16,7 @@ from xtrust.application.scientific import report
 
 
 from xtrust.application.dashboard import dashboard, report_text
+from xtrust.application.model_training import run_experiment, overview, export_experiment, report_text as model_report
 from xtrust.application.preprocessing import prepare, preview as prep_preview, export_bundle, save_plan, load_plan, save_fitted, transform_to_csv, plan_validation, export_validation
 
 
@@ -56,7 +57,7 @@ class LabThread(QThread):
         super().__init__(parent);self.task=task;self.args=args
     def run(self):
         try:self.ready.emit(self.task(*self.args))
-        except (ValueError,ArithmeticError,TypeError,KeyError,OSError,IndexError,RecursionError) as exc:self.failed.emit(str(exc))
+        except (ValueError,ArithmeticError,TypeError,KeyError,OSError,IndexError,RecursionError,ImportError,RuntimeError) as exc:self.failed.emit(str(exc))
 
 
 class Bridge(QObject):
@@ -64,6 +65,7 @@ class Bridge(QObject):
     telemetryChanged = Signal()
     scienceChanged = Signal()
     prepChanged = Signal()
+    modelChanged = Signal()
 
     def __init__(self):
         super().__init__()
@@ -71,6 +73,11 @@ class Bridge(QObject):
         self.science_worker = None
         self.prep_worker = None
         self.lab_worker = None
+        self.model_worker = None
+        self.model_result = None
+        self.model_summary = {}
+        self.model_history = []
+        self.model_error = ""
         self.lab_message = {}
         self.validation_plan = None
         self.prep_result = None
@@ -150,9 +157,14 @@ class Bridge(QObject):
 
     @Slot(QUrl)
     def load(self, url):
-        if self.running or self.science_worker or self.prep_worker or self.lab_worker or not url.isLocalFile():
+        if self.running or self.science_worker or self.prep_worker or self.lab_worker or self.model_worker or not url.isLocalFile():
             return
         self.data = {}
+        self.model_result = None
+        self.model_summary = {}
+        self.model_history = []
+        self.model_error = ""
+        self.modelChanged.emit()
         self.lab_message = {}
         self.validation_plan = None
         self.prep_result = None
@@ -222,7 +234,7 @@ class Bridge(QObject):
 
     @Property(bool, notify=prepChanged)
     def prepBusy(self):
-        return self.prep_worker is not None or self.lab_worker is not None
+        return self.prep_worker is not None or self.lab_worker is not None or self.model_worker is not None
 
     @Property('QVariantMap', notify=prepChanged)
     def prepSummary(self):
@@ -238,8 +250,12 @@ class Bridge(QObject):
 
     @Slot(int,int,str,int,int,int,bool,'QVariantList',int)
     def runPrepC(self,target,group,mode,train,val,seed,dedup,steps,timestamp):
-        if self.explorer is None or self.running or self.prep_worker or self.science_worker or self.lab_worker:
+        if self.explorer is None or self.running or self.prep_worker or self.science_worker or self.lab_worker or self.model_worker:
             return
+        self.model_result = None
+        self.model_summary = {}
+        self.model_error = ""
+        self.modelChanged.emit()
         self.prep_result = None
         self.validation_plan = None
         self.lab_message = {}
@@ -335,7 +351,7 @@ class Bridge(QObject):
         return self.validation_plan is not None
 
     def _lab_start(self,task,args):
-        if self.running or self.prep_worker or self.science_worker or self.lab_worker:return
+        if self.running or self.prep_worker or self.science_worker or self.lab_worker or self.model_worker:return
         self.lab_message={}
         self.lab_worker=LabThread(task,args,self)
         self.lab_worker.ready.connect(self._lab_ready)
@@ -387,6 +403,69 @@ class Bridge(QObject):
         try:export_validation(self.validation_plan,path);return "JSON kaydedildi." if turkish else "JSON saved."
         except (OSError,ValueError,TypeError) as exc:return str(exc)
 
+    @Property(bool, notify=modelChanged)
+    def modelBusy(self):
+        return self.model_worker is not None
+
+    @Property('QVariantMap', notify=modelChanged)
+    def modelSummary(self):
+        return self.model_summary
+
+    @Property(str, notify=modelChanged)
+    def modelError(self):
+        return self.model_error
+
+    @Property('QVariantList', notify=modelChanged)
+    def modelHistory(self):
+        return [{k:r[k] for k in ("id","model","task","mode","target","created_utc","elapsed_ms")} for r in self.model_history]
+
+    @Slot(str,str,str,int,int,int,float,bool)
+    def runModel(self,task,name,mode,k,seed,gap,param,test_confirmed):
+        if self.prep_result is None or self.explorer is None or self.running or self.science_worker or self.prepBusy:return
+        self.model_result=None;self.model_summary={};self.model_error=""
+        if mode=="test" and not test_confirmed:
+            self.model_error="Independent test requires explicit confirmation."
+            self.modelChanged.emit();return
+        self.model_worker=LabThread(run_experiment,(self.explorer.records,self.prep_result,task,name,mode,k,seed,gap,param),self)
+        self.model_worker.ready.connect(self._model_ready)
+        self.model_worker.failed.connect(self._model_failed)
+        self.model_worker.finished.connect(self._model_finished)
+        self.modelChanged.emit();self.prepChanged.emit();self.model_worker.start()
+
+    @Slot(object)
+    def _model_ready(self,result):
+        self.model_result=result;self.model_summary=overview(result)
+        self.model_history=([result]+self.model_history)[:10]
+        self.modelChanged.emit()
+
+    @Slot(str)
+    def _model_failed(self,error):
+        self.model_error=error;self.modelChanged.emit()
+
+    @Slot()
+    def _model_finished(self):
+        self.model_worker.deleteLater();self.model_worker=None
+        self.modelChanged.emit();self.prepChanged.emit()
+
+    @Slot(int)
+    def selectExperiment(self,index):
+        if self.modelBusy or not 0<=index<len(self.model_history):return
+        self.model_result=self.model_history[index];self.model_summary=overview(self.model_result);self.model_error=""
+        self.modelChanged.emit()
+
+    @Slot(result=str)
+    def modelReport(self):
+        return model_report(self.model_result)
+
+    @Slot(bool,result=str)
+    def exportModel(self,turkish):
+        if self.modelBusy or not self.model_result:return ""
+        path,_=QFileDialog.getSaveFileName(None,"Deneyi kaydet" if turkish else "Save experiment","experiment.zip","ZIP (*.zip)")
+        if not path:return ""
+        try:export_experiment(self.model_result,Path(path))
+        except (ValueError,OSError) as exc:return str(exc)
+        return "Deney ZIP kaydedildi." if turkish else "Experiment ZIP saved."
+
     @Property('QVariantMap', notify=scienceChanged)
     def science(self):
         return self.science_data
@@ -401,7 +480,7 @@ class Bridge(QObject):
 
     @Slot(int, int)
     def analyze(self, a, b):
-        if self.explorer is None or self.running or self.science_worker or self.prep_worker or self.lab_worker:
+        if self.explorer is None or self.running or self.science_worker or self.prep_worker or self.lab_worker or self.model_worker:
             return
         self.science_data = {}
         self.science_error = ""
@@ -477,6 +556,8 @@ def main():
         bridge.prep_worker.wait()
     if bridge.lab_worker:
         bridge.lab_worker.wait()
+    if bridge.model_worker:
+        bridge.model_worker.wait()
     del engine
     return result
 

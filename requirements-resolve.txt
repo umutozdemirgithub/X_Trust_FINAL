@@ -7,3 +7,9 @@ black==25.1.0
 mypy==1.15.0
 
 types-psutil==7.2.2.20261217
+
+scikit-learn==1.8.0
+numpy==2.3.5
+scipy==1.17.0
+joblib==1.5.3
+threadpoolctl==3.6.0

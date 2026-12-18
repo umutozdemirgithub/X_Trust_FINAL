@@ -118,7 +118,7 @@ def _split(rows, feature_indices, group, mode, train_pct, val_pct, seed, target)
     return {key:[rows[i] for i in allocation[j]] for j,key in enumerate(PARTS)},len(groups),desired
 
 
-def prepare(records, columns, fingerprint, target, group, mode, train_pct, val_pct, seed, dedup, steps, timestamp=-1):
+def prepare(records, columns, fingerprint, target, group, mode, train_pct, val_pct, seed, dedup, steps, timestamp=-1, *, fixed_fold=None):
     """Target never transformed; group and original retained-feature keys never cross splits."""
     columns=list(columns)
     ncol=len(columns)
@@ -177,7 +177,22 @@ def prepare(records, columns, fingerprint, target, group, mode, train_pct, val_p
             continue
         seen.add(tuple(row))
         eligible.append((index,list(row)))
-    parts,group_count,desired=_split(eligible,feature_indices,group,mode,train_pct,val_pct,seed,target)
+    if fixed_fold is None:
+        parts,group_count,desired=_split(eligible,feature_indices,group,mode,train_pct,val_pct,seed,target)
+    else:
+        # Internal validation refit: input contains ONLY this fold's raw rows, indexed locally.
+        # Assert partition membership, rather than generating another random split.
+        from xtrust.science.validation import related_groups
+        tr,va=map(set,fixed_fold)
+        all_ids={i for i,_ in eligible}
+        if not tr or not va or tr & va or tr | va != all_ids:
+            raise ValueError("Invalid fixed fold membership")
+        groups=related_groups([r for _,r in eligible],feature_indices,group)
+        if any({eligible[j][0] for j in g}&tr and {eligible[j][0] for j in g}&va for g in groups):
+            raise ValueError("Related raw rows cross fixed fold")
+        parts={"train":[(i,r) for i,r in eligible if i in tr],
+               "validation":[(i,r) for i,r in eligible if i in va],"test":[]}
+        group_count=len(groups);desired=[len(tr),len(va),0]
     train_original=[row.copy() for _,row in parts["train"]]
     before_missing={k:sum(not v.strip() for _,row in rows for i,v in enumerate(row) if i!=target) for k,rows in parts.items()}
     # Original column index -> current column positions. Encoded columns are terminal.

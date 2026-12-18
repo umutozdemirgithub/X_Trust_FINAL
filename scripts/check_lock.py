@@ -18,6 +18,11 @@ REQUIRED = {
     "ruff",
     "black",
     "mypy",
+    "scikit-learn",
+    "numpy",
+    "scipy",
+    "joblib",
+    "threadpoolctl",
 }
 
 
