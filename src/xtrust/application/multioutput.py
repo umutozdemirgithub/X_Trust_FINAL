@@ -19,9 +19,11 @@ def run_multioutput(records, features, targets, folds, task, seed=42, name=None,
     return {'task': task, 'features': features, 'targets': targets, 'folds': results, 'seed': seed}
 
 
-def run_numeric_holdout(records, features, targets, task, seed=42, name=None):
+def run_numeric_holdout(records, features, targets, task, seed=42, name=None, protected_columns=()):
     """Separate exploratory validation; explicit predictors and deterministic split."""
     from sklearn.model_selection import train_test_split
+    if set(protected_columns) & (set(features) | set(targets)):
+        raise ValueError("Identifier, group and timestamp columns cannot be predictors or targets")
     if len(records) < 10:
         raise ValueError('At least 10 rows required')
     tr, va = train_test_split(list(range(len(records))), test_size=0.25, random_state=seed)

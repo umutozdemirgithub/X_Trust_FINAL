@@ -14,5 +14,6 @@ set "PYTHONPATH=%~dp0src"
 .venv\Scripts\python.exe scripts\advanced_model_smoke.py || exit /b 1
 .venv\Scripts\python.exe scripts\boosting_smoke.py || exit /b 1
 .venv\Scripts\python.exe scripts\comparison_smoke.py || exit /b 1
-echo S001B-03-D-HF01 AUTOMATED GATES PASSED
+.venv\Scripts\python.exe scripts\feature_selection_smoke.py || exit /b 1
+echo S001B-03-D-HF02 AUTOMATED GATES PASSED
 exit /b 0

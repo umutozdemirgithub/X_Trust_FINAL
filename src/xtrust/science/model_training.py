@@ -30,7 +30,8 @@ def refit_fold(records, manifest, fold):
     result = prepare([records[i-1] for i in ids], columns, manifest["source_sha256"],
                      index(manifest["target"]), index(manifest["group_column"]),
                      manifest["split_mode"], *manifest["requested_percent"][:2], manifest["seed"],
-                     False, manifest["pipeline_spec"], index(manifest.get("timestamp_column")),
+                     False, manifest["pipeline_spec"], index(manifest.get("timestamp_column")), manifest.get("excluded_features", []),
+                     identifier_column=index(manifest.get("identifier_column")),
                      fixed_fold=([j for j,i in enumerate(ids,1) if i in tr],
                                  [j for j,i in enumerate(ids,1) if i in va]))
     for part in result.partitions:
@@ -282,7 +283,7 @@ def run_experiment(records,prepared,task,name,mode,k,seed,gap,param):
             "source_sha256":m["source_sha256"],"target":m["target"],"task":task,"model":name,"mode":mode,
             "seed":seed,"parameter":param,"configured_parameters":chosen,"model_label":(REG if task=="regression" else CLS)[name][0],"model_params":params,"labels":labels,"positive_label":labels[1] if len(labels)==2 else None,
             "outer_counts":m["counts"],"outer_test_used":mode=="test","outer_validation_used":mode=="holdout",
-            "pipeline_spec":m["pipeline_spec"],"outer_configuration":{key:m[key] for key in ("source_columns","group_column","timestamp_column","split_mode","seed","requested_percent","deduplicate")},
+            "identifier_column":m.get("identifier_column"),"excluded_features":m.get("excluded_features", []),"pipeline_spec":m["pipeline_spec"],"outer_configuration":{key:m[key] for key in ("source_columns","group_column","timestamp_column","split_mode","seed","requested_percent","deduplicate")},
             "cv_k":k if plan else None,"gap":gap if mode=="walk" else 0,
             "folds":summaries,"metrics":aggregate,"fold_mean":mean,"fold_sd":sd,"predictions":predictions,
             "charts":charts,"importance":importance_info,"fit_ms":round(sum(f["fit_ms"] for f in summaries),2),"predict_ms":round(sum(f["predict_ms"] for f in summaries),2),"advisor":advisor,"warnings":list(dict.fromkeys(notes)),

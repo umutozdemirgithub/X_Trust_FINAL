@@ -798,6 +798,14 @@ ApplicationWindow {
                 property string feedback: ""
                 property string fingerprint: ""
                 property var steps: []
+                property var excludedFeatures: []
+                property int identifierColumn: -1
+                function eligibleFeature(i) { return i!==identifierColumn && i!==targetBox.currentIndex-1 && i!==groupBox.currentIndex-1 && !(modeBox.currentIndex===3 && i===timestampBox.currentIndex-1) }
+                function featureRole(i) { if(i===targetBox.currentIndex-1)return t("Target (y)","Hedef (y)"); if(i===groupBox.currentIndex-1)return t("Group","Grup"); if(modeBox.currentIndex===3&&i===timestampBox.currentIndex-1)return t("Timestamp","Zaman"); if(i===identifierColumn)return t("Identifier (excluded)","Kimlik (hariç)"); return eligibleFeature(i)&&excludedFeatures.indexOf(i)<0&&!steps.some(function(s){return s.column===i&&s.method==="drop"})?t("Predictor (X)","Girdi (X)"):t("Excluded","Hariç") }
+                function selectedFeatures() { return cols.filter(function(c,i){return eligibleFeature(i)&&excludedFeatures.indexOf(i)<0&&!steps.some(function(s){return s.column===i&&s.method==="drop"})}) }
+                function effectiveExcluded() { return excludedFeatures.filter(function(i){return eligibleFeature(i)&&!steps.some(function(s){return s.column===i&&s.method==="drop"})}).concat(identifierColumn>=0?[identifierColumn]:[]) }
+                function effectiveSteps() { return steps }
+                function selectionValid() { return (identifierColumn<0 || (identifierColumn!==targetBox.currentIndex-1 && identifierColumn!==groupBox.currentIndex-1 && !(modeBox.currentIndex===3 && identifierColumn===timestampBox.currentIndex-1))) && selectedFeatures().length>0 && effectiveSteps().length<=40 && !steps.some(function(s){return (excludedFeatures.indexOf(s.column)>=0 || s.column===identifierColumn) && (s.method!=="drop" || s.column===identifierColumn) || s.method==="knn" && (s.predictors||[s.predictor]).some(function(i){return excludedFeatures.indexOf(i)>=0 || i===identifierColumn})}) }
                 property var summary: backend.prepSummary
                 property var view: {
                     var revision=summary
@@ -815,7 +823,7 @@ ApplicationWindow {
                 function resetDataset(){
                     var fp=p.sha256||""
                     if(fp===fingerprint)return
-                    fingerprint=fp;steps=[];page=0;partition="train";before=false;tab=0;dirty=true;feedback=""
+                    fingerprint=fp;steps=[];excludedFeatures=[];identifierColumn=-1;idBox.currentIndex=0;page=0;partition="train";before=false;tab=0;dirty=true;feedback=""
                     targetBox.currentIndex=0;groupBox.currentIndex=0;partitionBox.currentIndex=0;timestampBox.currentIndex=0
                 }
                 function titleFor(method){for(var i=0;i<methods.length;i++)if(methods[i][0]===method)return methods[i][1];return method}
@@ -831,7 +839,7 @@ ApplicationWindow {
                 }
                 function removeStep(i){steps=steps.filter(function(v,j){return i!==j});markDirty()}
                 function draft(){
-                    return {schema:"xtrust-pipeline-draft-v1",columns:cols,target:targetBox.currentIndex-1,group:groupBox.currentIndex-1,mode:["random","ordered","stratified","chronological"][modeBox.currentIndex],train:Number(trainBox.currentText),validation:Number(valBox.currentText),seed:Number(seedBox.text),dedup:dedupBox.checked,steps:steps,timestamp:timestampBox.currentIndex-1}
+                    return {schema:"xtrust-pipeline-draft-v1",columns:cols,target:targetBox.currentIndex-1,group:groupBox.currentIndex-1,mode:["random","ordered","stratified","chronological"][modeBox.currentIndex],train:Number(trainBox.currentText),validation:Number(valBox.currentText),seed:Number(seedBox.text),dedup:dedupBox.checked,steps:effectiveSteps(),excluded_features:effectiveExcluded(),identifier_column:identifierColumn,timestamp:timestampBox.currentIndex-1}
                 }
                 function restore(){
                     var d=backend.loadPrepPlan(turkish)
@@ -840,13 +848,13 @@ ApplicationWindow {
                     var a=[50,60,70,75,80,85,90].indexOf(d.train),b=[5,10,15,20,25].indexOf(d.validation)
                     if(a<0||b<0){feedback=t("Unsupported draft ratio in this UI","Taslak oranı bu arayüzde desteklenmiyor");return}
                     targetBox.currentIndex=d.target+1;groupBox.currentIndex=d.group+1;modeBox.currentIndex=["random","ordered","stratified","chronological"].indexOf(d.mode)
-                    timestampBox.currentIndex=d.timestamp===undefined?0:d.timestamp+1;trainBox.currentIndex=a;valBox.currentIndex=b;seedBox.text=String(d.seed);dedupBox.checked=d.dedup;steps=d.steps;markDirty()
+                    timestampBox.currentIndex=d.timestamp===undefined?0:d.timestamp+1;trainBox.currentIndex=a;valBox.currentIndex=b;seedBox.text=String(d.seed);dedupBox.checked=d.dedup;identifierColumn=d.identifier_column===undefined?-1:d.identifier_column;idBox.currentIndex=identifierColumn+1;excludedFeatures=(d.excluded_features||[]).filter(function(i){return i!==identifierColumn});steps=d.steps;markDirty()
                     feedback=t("Draft loaded; rerun to fit on current training data","Taslak yüklendi; mevcut eğitim verisinde yeniden çalıştırın")
                 }
                 function run(){
-                    if(targetBox.currentIndex<=0)return
+                    if(targetBox.currentIndex<=0||!selectionValid())return
                     feedback="";page=0;dirty=false
-                    backend.runPrepC(targetBox.currentIndex-1,groupBox.currentIndex-1,["random","ordered","stratified","chronological"][modeBox.currentIndex],Number(trainBox.currentText),Number(valBox.currentText),Number(seedBox.text),dedupBox.checked,steps,timestampBox.currentIndex-1)
+                    backend.runPrepRoles(targetBox.currentIndex-1,groupBox.currentIndex-1,["random","ordered","stratified","chronological"][modeBox.currentIndex],Number(trainBox.currentText),Number(valBox.currentText),Number(seedBox.text),dedupBox.checked,effectiveSteps(),timestampBox.currentIndex-1,effectiveExcluded(),identifierColumn)
                 }
                 Connections { target: win; function onPChanged(){prepPane.resetDataset()} }
                 Connections { target: backend; function onPrepChanged(){if(!backend.prepBusy&&backend.prepError){prepPane.dirty=true}} }
@@ -879,7 +887,7 @@ ApplicationWindow {
                         ColumnLayout{id:prepTop;anchors.fill:parent;anchors.margins:12
                             RowLayout{Layout.fillWidth:true
                                 Txt{text:backend.filename||t("Load a CSV in Data Hub","Veri Merkezi'nde CSV yükleyin");color:accent;Layout.fillWidth:true;elide:Text.ElideMiddle;font.bold:true}
-                                Action{objectName:"runPreprocessing";text:backend.prepBusy?t("Processing…","İşleniyor…"):t("Run pipeline","Akışı çalıştır");primary:true;enabled:cols.length>1&&targetBox.currentIndex>0&&!backend.busy&&!backend.prepBusy&&!backend.scienceBusy&&seedBox.acceptableInput&&Number(trainBox.currentText)+Number(valBox.currentText)<100;onClicked:prepPane.run()}
+                                Action{objectName:"runPreprocessing";text:backend.prepBusy?t("Processing…","İşleniyor…"):t("Run pipeline","Akışı çalıştır");primary:true;enabled:prepPane.selectionValid()&&cols.length>1&&targetBox.currentIndex>0&&!backend.busy&&!backend.prepBusy&&!backend.scienceBusy&&seedBox.acceptableInput&&Number(trainBox.currentText)+Number(valBox.currentText)<100;onClicked:prepPane.run()}
                                 Action{objectName:"exportPreprocessing";text:t("Export ZIP","ZIP aktar");enabled:!!prepPane.summary.target&&!prepPane.dirty&&!backend.prepBusy;onClicked:prepPane.feedback=backend.exportPrep(turkish)}
                             }
                             Txt { Layout.fillWidth:true;wrapMode:Text.Wrap;color:prepPane.dirty?hues[2]:accent;text:backend.prepBusy?t("Computing on the original snapshot…","Orijinal veri kopyası üzerinde hesaplanıyor…"):prepPane.dirty?t("Draft changed or not executed. Run before exporting.","Taslak değişti veya çalıştırılmadı. Aktarmadan önce çalıştırın."):prepPane.summary.target?t("Last result: ","Son sonuç: ")+prepPane.summary.target+"  ·  "+prepPane.summary.eligible_rows+t(" rows"," satır"):t("No result yet","Henüz sonuç yok") }
@@ -926,6 +934,26 @@ ApplicationWindow {
                                     Txt{text:t("Remove exact duplicate rows before splitting (optional)","Bölmeden önce birebir tekrarları kaldır (isteğe bağlı)");Layout.fillWidth:true;wrapMode:Text.Wrap}
                                 }
                                 Txt{text:t("Raw retained-feature duplicates stay together. Ordered mode assumes the input is already chronological; conflicting group boundaries are rejected.","Ham, korunan özellik tekrarları aynı kümede tutulur. Sıralı mod verinin kronolojik sıralandığını varsayar; çakışan grup sınırları reddedilir.");Layout.fillWidth:true;wrapMode:Text.Wrap;color:muted}
+                            }
+                        }
+                        Card{Layout.fillWidth:true;implicitHeight:featureSelection.implicitHeight+28
+                            ColumnLayout{id:featureSelection;anchors.fill:parent;anchors.margins:14;spacing:8
+                                Txt{text:t("Target & Feature Selection","Hedef ve Özellik Seçimi");font.pixelSize:17;font.bold:true}
+                                Txt{Layout.fillWidth:true;wrapMode:Text.Wrap;text:t("Target: ","Hedef: ")+targetBox.currentText+"  •  "+prepPane.selectedFeatures().length+t(" predictors"," girdi");color:accent}
+                                RowLayout{Layout.fillWidth:true
+                                    Txt{text:t("Identifier column (optional)","Kimlik sütunu (isteğe bağlı)");color:muted;Layout.fillWidth:true}
+                                    ScienceCombo{id:idBox;objectName:"prepIdentifier";Layout.fillWidth:true;model:[t("None","Yok")].concat(cols);enabled:!backend.prepBusy;onActivated:{prepPane.identifierColumn=currentIndex-1;prepPane.excludedFeatures=prepPane.excludedFeatures.filter(function(i){return i!==prepPane.identifierColumn});prepPane.markDirty()}}
+                                }
+                                RowLayout{Layout.fillWidth:true
+                                    Action{objectName:"featureSelectAll";text:t("Select all","Tümünü seç");enabled:!backend.prepBusy;onClicked:{prepPane.excludedFeatures=[];prepPane.markDirty()}}
+                                    Action{objectName:"featureClearAll";text:t("Clear all","Temizle");enabled:!backend.prepBusy;onClicked:{prepPane.excludedFeatures=cols.map(function(c,i){return i}).filter(function(i){return prepPane.eligibleFeature(i)});prepPane.markDirty()}}
+                                    TextField{id:featureSearch;objectName:"featureSearch";Layout.fillWidth:true;placeholderText:t("Search columns","Sütun ara");color:ink;background:Rectangle{color:bg;border.color:edge;radius:7}}
+                                }
+                                Txt{Layout.fillWidth:true;wrapMode:Text.Wrap;color:muted;text:t("Exclude identifiers and columns unavailable at prediction time. Role protection does not detect all target leakage.","Kimlik sütunlarını ve tahmin anında bilinmeyen sütunları hariç tutun. Rol koruması tüm hedef sızıntılarını tespit etmez.")}
+                                Repeater{model:cols
+                                    ThemeCheck{required property string modelData;required property int index;objectName:"featureChoice"+index;Layout.fillWidth:true;visible:modelData.toLowerCase().indexOf(featureSearch.text.toLowerCase())>=0;text:modelData+" · "+((p.types||[])[index]==="numeric"?t("Numeric","Sayısal"):((p.types||[])[index]||t("Unknown","Bilinmiyor")))+" · "+prepPane.featureRole(index);enabled:!backend.prepBusy&&prepPane.eligibleFeature(index)&&!prepPane.steps.some(function(s){return s.column===index&&s.method==="drop"});checked:prepPane.eligibleFeature(index)&&prepPane.excludedFeatures.indexOf(index)<0&&!prepPane.steps.some(function(s){return s.column===index&&s.method==="drop"});onClicked:{prepPane.excludedFeatures=checked?prepPane.excludedFeatures.filter(function(i){return i!==index}):prepPane.excludedFeatures.concat([index]);prepPane.markDirty()}}
+                                }
+                                Txt{visible:!prepPane.selectionValid();Layout.fillWidth:true;wrapMode:Text.Wrap;color:hues[2];text:t("Select at least one feature; remove conflicting transformations. Transformation limit: 40; feature selection is independent.","En az bir özellik seçin; çakışan dönüşümleri kaldırın. Dönüşüm sınırı: 40; özellik seçimi bağımsızdır.")}
                             }
                         }
                         Plot{heading:t("Requested split","İstenen veri ayrımı");categoryUnit:t("Percent (%)","Yüzde (%)");subtitle:t("Actual counts may differ because related groups stay together","İlişkili gruplar birlikte kaldığı için gerçekleşen oranlar farklı olabilir");kind:"category";points:[[t("Train","Eğitim"),Number(trainBox.currentText)||0],[t("Validation","Doğrulama"),Number(valBox.currentText)||0],[t("Test","Test"),Math.max(0,100-Number(trainBox.currentText)-Number(valBox.currentText))]];visible:cols.length>0}
@@ -1153,6 +1181,7 @@ ApplicationWindow {
                 property var d:backend.modelSummary
                 property var charts:modelPane.d.charts||({})
                 property var metadata:backend.prepSummary
+                property var fittedFeatures: (metadata.output_columns||[]).filter(function(c,i){return i!==metadata.target_output_index && c!==metadata.group_column && c!==metadata.timestamp_column})
                 property string notice:""
                 property string taskKey: taskModel.currentIndex===0?"regression":"classification"
                 property var catalog: backend.modelSpecs(taskKey)
@@ -1229,6 +1258,8 @@ ApplicationWindow {
                         ColumnLayout{id:sourceInfo;anchors.fill:parent;anchors.margins:12;spacing:6
                             Txt{Layout.fillWidth:true;wrapMode:Text.Wrap;font.bold:true;text:modelPane.metadata.target? t("Dataset: ","Veri: ")+backend.filename+"  •  "+t("Target: ","Hedef: ")+modelPane.metadata.target:t("Run preprocessing first","Önce ön işleme akışını çalıştırın");color:modelPane.metadata.target?accent:hues[2]}
                             Txt{Layout.fillWidth:true;wrapMode:Text.Wrap;color:muted;text:modelPane.metadata.target?t("Train / Validation / Test: ","Eğitim / Doğrulama / Test: ")+modelPane.metadata.counts.train+" / "+modelPane.metadata.counts.validation+" / "+modelPane.metadata.counts.test+"   •   "+modelPane.metadata.split_mode:""}
+                            Txt{objectName:"fittedFeatureSummary";visible:!!modelPane.metadata.target;Layout.fillWidth:true;wrapMode:Text.Wrap;color:accent;text:t("Fitted predictors (X): ","İşlenmiş girdiler (X): ")+modelPane.fittedFeatures.length+" · "+modelPane.fittedFeatures.join(", ")}
+                            Txt{visible:!!modelPane.metadata.target;Layout.fillWidth:true;wrapMode:Text.Wrap;color:muted;text:t("Target (y): ","Hedef (y): ")+modelPane.metadata.target+t(" · Group: "," · Grup: ")+(modelPane.metadata.group_column||"—")+t(" · Timestamp: "," · Zaman: ")+(modelPane.metadata.timestamp_column||"—")}
                             Txt{visible:prepPane.dirty;Layout.fillWidth:true;wrapMode:Text.Wrap;color:hues[2];text:t("The preprocessing draft is not fitted. Run it before training.","Ön işleme taslağı çalıştırılmadı. Modelden önce akışı çalıştırın.")}
                             Txt{visible:modelPane.tab!==8&&!!modelPane.d.id;Layout.fillWidth:true;wrapMode:Text.Wrap;color:accent;text:t("Displayed experiment: ","Görüntülenen deney: ")+(modelPane.d.model_label||modelPane.d.model)+" · "+modelPane.d.target+" · "+modelPane.d.mode}
                             ProgressBar{visible:backend.modelBusy;indeterminate:true;Layout.fillWidth:true}
@@ -1243,15 +1274,16 @@ ApplicationWindow {
                             Txt{Layout.fillWidth:true;wrapMode:Text.Wrap;color:muted;text:t("Numeric data only. Separate random 75/25 validation, seed 42. Not suitable for grouped or temporal data.","Yalnızca sayısal veri. Ayrı rastgele %75/%25 doğrulama, seed 42. Grup veya zaman serisi verilerine uygun değildir.")}
                             ScienceCombo{id:multiTask;Layout.fillWidth:true;model:[t("Multi-label classification","Çok etiketli sınıflandırma"),t("Multi-output regression","Çok hedefli regresyon")]}
                             ScienceCombo{id:multiAlgorithm;Layout.fillWidth:true;model:multiTask.currentIndex===0?["logistic","tree","rf","extra","mlp"]:["ridge","linear","tree_reg","rf","extra","mlp"]}
+                            Txt{Layout.fillWidth:true;wrapMode:Text.Wrap;color:muted;text:t("Choose independent roles for this exploratory run. Protected columns cannot be selected.","Bu keşif çalışması için bağımsız roller seçin. Korunan sütunlar seçilemez.")}
                             Repeater{id:multiRoles;model:cols
                                 RowLayout{required property string modelData;required property int index;Layout.fillWidth:true
                                     Txt{text:modelData;Layout.fillWidth:true}
-                                    ScienceCombo{objectName:"multiRole"+index;Layout.preferredWidth:150;model:[t("Exclude","Hariç"),t("Predictor","Girdi"),t("Target","Hedef")]}
+                                    ScienceCombo{objectName:"multiRole"+index;Layout.preferredWidth:150;enabled:index!==prepPane.identifierColumn&&index!==groupBox.currentIndex-1&&index!==timestampBox.currentIndex-1;onEnabledChanged:if(!enabled)currentIndex=0;model:[t("Exclude","Hariç"),t("Predictor","Girdi"),t("Target","Hedef")]}
                                 }
                             }
-                            Action{Layout.fillWidth:true;text:t("Run multi-target validation","Çoklu hedef doğrulaması");enabled:cols.length>=3&&!backend.prepBusy&&!backend.busy&&!backend.scienceBusy;onClicked:{
-                                var f=[], y=[];for(var i=0;i<cols.length;i++){var role=multiRoles.itemAt(i).children[1].currentIndex;if(role===1)f.push(cols[i]);if(role===2)y.push(cols[i])}
-                                backend.runMultiTarget(f,y,multiTask.currentIndex===0?"multilabel":"multioutput_regression",multiAlgorithm.currentText)
+                            Action{Layout.fillWidth:true;text:t("Run multi-target validation","Çoklu hedef doğrulaması");enabled:cols.length>=3&&groupBox.currentIndex===0&&modeBox.currentIndex!==3&&!backend.prepBusy&&!backend.busy&&!backend.scienceBusy;onClicked:{
+                                var f=[], y=[];for(var i=0;i<cols.length;i++){var control=multiRoles.itemAt(i).children[1];var role=control.enabled?control.currentIndex:0;if(role===1)f.push(cols[i]);if(role===2)y.push(cols[i])}
+                                backend.runMultiTarget(f,y,multiTask.currentIndex===0?"multilabel":"multioutput_regression",multiAlgorithm.currentText,[prepPane.identifierColumn,groupBox.currentIndex-1,timestampBox.currentIndex-1].filter(function(i){return i>=0}).map(function(i){return cols[i]}))
                             }}
                             Txt{Layout.fillWidth:true;wrapMode:Text.Wrap;color:hues[2];text:backend.labSummary.error||""}
                             Txt{Layout.fillWidth:true;visible:!!backend.labSummary.validation_mode;text:t("Validation rows: ","Doğrulama satırları: ")+(backend.labSummary.validation_rows||0)}
@@ -1314,7 +1346,7 @@ ApplicationWindow {
                             }
                             ThemeCheck{id:compareMode;objectName:"compareMode";visible:false;checked:false;onCheckedChanged:if(checked&&validationMode.currentIndex===5)validationMode.currentIndex=0;text:t("Compare multiple models","Birden fazla modeli karşılaştır");enabled:!backend.prepBusy}
                             ColumnLayout{visible:compareMode.checked;Layout.fillWidth:true
-                                RowLayout{Action{text:t("Select all","Tümünü seç");enabled:!backend.prepBusy;onClicked:modelPane.comparisonModels=modelPane.modelKeys.slice()} Action{text:t("Clear all","Temizle");enabled:!backend.prepBusy;onClicked:modelPane.comparisonModels=[]}}
+                                RowLayout{Action{objectName:"featureSelectAll";text:t("Select all","Tümünü seç");enabled:!backend.prepBusy;onClicked:modelPane.comparisonModels=modelPane.modelKeys.slice()} Action{objectName:"featureClearAll";text:t("Clear all","Temizle");enabled:!backend.prepBusy;onClicked:modelPane.comparisonModels=[]}}
                                 Txt{text:t("Models","Modeller")+" ("+modelPane.comparisonModels.length+")";font.bold:true}
                                 GridLayout{Layout.fillWidth:true;columns:modelPane.availableWidth>700?3:1
                                     Repeater{model:modelPane.catalog

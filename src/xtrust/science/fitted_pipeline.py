@@ -49,19 +49,21 @@ def from_prepared(prepared):
             item.update(prepared.fit_assets[i])
         steps.append(item)
     payload={"schema":SCHEMA,"input_columns":m["source_columns"],"output_columns":m["output_columns"],"target":m["target"],
-             "source_sha256":m["source_sha256"],"training_rows":m["counts"]["train"],"steps":steps,
-             "training_provenance":{"seed":m["seed"],"split_mode":m["split_mode"],"requested_percent":m["requested_percent"],"group_column":m["group_column"],"timestamp_column":m.get("timestamp_column"),"deduplicate":m["deduplicate"],"training_ids_sha256":digest([i for i,_ in prepared.partitions["train"]])}}
+             "source_sha256":m["source_sha256"],"training_rows":m["counts"]["train"],"excluded_columns":[m["source_columns"][i] for i in m.get("excluded_features", [])],"steps":steps,
+             "training_provenance":{"identifier_column":m.get("identifier_column"),"seed":m["seed"],"split_mode":m["split_mode"],"requested_percent":m["requested_percent"],"group_column":m["group_column"],"timestamp_column":m.get("timestamp_column"),"deduplicate":m["deduplicate"],"training_ids_sha256":digest([i for i,_ in prepared.partitions["train"]])}}
     validate(payload)
     return {"payload":payload,"sha256":digest(payload)}
 
 
 def validate(p):
     if not isinstance(p,dict) or p.get("schema")!=SCHEMA:raise ValueError("Unsupported fitted pipeline")
-    cols=_strings(p.get("input_columns"));out=_strings(p.get("output_columns"));target=p.get("target")
+    cols=_strings(p.get("input_columns"), 1024);out=_strings(p.get("output_columns"));target=p.get("target")
     if target not in cols or len(cols)<2 or not isinstance(p.get("steps"),list) or len(p["steps"])>40:raise ValueError("Invalid fitted pipeline shape")
     if type(p.get("training_rows")) is not int or p["training_rows"]<1:raise ValueError("Invalid training row count")
     if not isinstance(p.get("source_sha256"),str) or len(p["source_sha256"])!=64 or any(c not in "0123456789abcdef" for c in p["source_sha256"]):raise ValueError("Invalid source SHA-256")
-    current=cols.copy();terminal=set()
+    excluded=_strings(p.get("excluded_columns", []), 1024)
+    if any(c not in cols or c==target for c in excluded):raise ValueError("Invalid excluded columns")
+    current=[c for c in cols if c not in excluded];terminal=set(excluded)
     for s in p["steps"]:
         if not isinstance(s,dict) or s.get("method") not in METHODS or s.get("column") not in cols or s["column"]==target or s["column"] in terminal:raise ValueError("Invalid fitted step")
         name=s["column"];method=s["method"];pos=current.index(name)
@@ -137,6 +139,9 @@ def transform(envelope, columns, records):
         if not with_target:r.insert(ti,"")
         rows.append(r)
     current=original.copy()
+    for name in p.get("excluded_columns", []):
+        pos=current.index(name);current.pop(pos)
+        for row in rows:row.pop(pos)
     for s in p["steps"]:
         pos=current.index(s["column"]);method=s["method"]
         if method=="drop":

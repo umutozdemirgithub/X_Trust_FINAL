@@ -46,3 +46,11 @@ def test_report_export(tmp_path):
     assert report['metrics']==result['metrics']
     assert 'predictions' not in report
     with pytest.raises(ValueError): export_holdout_report({},path)
+
+
+@pytest.mark.parametrize("protected", ["x", "a", "b"])
+def test_holdout_protected_roles(protected):
+    from xtrust.application.multioutput import run_numeric_holdout
+    rows=[{'x':i,'a':i*2,'b':i*3} for i in range(40)]
+    with pytest.raises(ValueError, match="Identifier"):
+        run_numeric_holdout(rows,['x'],['a','b'],'multioutput_regression',protected_columns=[protected])

@@ -46,13 +46,14 @@ class PrepThread(QThread):
     ready = Signal(object)
     failed = Signal(str)
 
-    def __init__(self, args, parent):
+    def __init__(self, args, parent, identifier=-1):
         super().__init__(parent)
         self.args = args
+        self.identifier = identifier
 
     def run(self):
         try:
-            self.ready.emit(prepare(*self.args))
+            self.ready.emit(prepare(*self.args, identifier_column=self.identifier))
         except (ValueError, ArithmeticError, TypeError, KeyError) as exc:
             self.failed.emit(str(exc))
 
@@ -261,6 +262,14 @@ class Bridge(QObject):
 
     @Slot(int,int,str,int,int,int,bool,'QVariantList',int)
     def runPrepC(self,target,group,mode,train,val,seed,dedup,steps,timestamp):
+        self.runPrepSelected(target,group,mode,train,val,seed,dedup,steps,timestamp,[])
+
+    @Slot(int,int,str,int,int,int,bool,'QVariantList',int,'QVariantList')
+    def runPrepSelected(self,target,group,mode,train,val,seed,dedup,steps,timestamp,excluded):
+        self.runPrepRoles(target,group,mode,train,val,seed,dedup,steps,timestamp,excluded,-1)
+
+    @Slot(int,int,str,int,int,int,bool,'QVariantList',int,'QVariantList',int)
+    def runPrepRoles(self,target,group,mode,train,val,seed,dedup,steps,timestamp,excluded,identifier):
         if self.explorer is None or self.running or self.prep_worker or self.science_worker or self.lab_worker or self.model_worker:
             return
         self.model_result = None
@@ -271,8 +280,8 @@ class Bridge(QObject):
         self.validation_plan = None
         self.lab_message = {}
         self.prep_error = ""
-        args = (self.explorer.records, self.data["columns"], self.data["sha256"], target, group, mode, train, val, seed, dedup, [dict(s) for s in steps],timestamp)
-        self.prep_worker = PrepThread(args,self)
+        args = (self.explorer.records, self.data["columns"], self.data["sha256"], target, group, mode, train, val, seed, dedup, [dict(s) for s in steps],timestamp,list(excluded))
+        self.prep_worker = PrepThread(args,self,identifier)
         self.prep_worker.ready.connect(self.prep_ready)
         self.prep_worker.failed.connect(self.prep_failed)
         self.prep_worker.finished.connect(self.prep_finished)
@@ -433,11 +442,12 @@ class Bridge(QObject):
         return [{k:r[k] for k in ("id","model","task","mode","target","created_utc","elapsed_ms")} for r in self.model_history]
 
     @Slot("QVariantList", "QVariantList", str, str)
-    def runMultiTarget(self, features, targets, task, name):
+    @Slot("QVariantList", "QVariantList", str, str, "QVariantList")
+    def runMultiTarget(self, features, targets, task, name, protected=()):
         if not self.explorer or self.running or self.science_worker or self.prepBusy:
             return
         self.lab_message = {}
-        self._lab_start(run_numeric_holdout, (self.explorer.records, list(features), list(targets), task, 42, name))
+        self._lab_start(run_numeric_holdout, (self.explorer.records, list(features), list(targets), task, 42, name, list(protected)))
 
     @Slot(bool, result=str)
     def exportMultiTarget(self, turkish):

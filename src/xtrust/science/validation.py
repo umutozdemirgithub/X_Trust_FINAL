@@ -52,9 +52,10 @@ def plan_validation(records,prepared,mode,k,seed,timestamp=-1,gap=0):
     ids=[i for i,_ in prepared.partitions["train"]]
     if len(ids)*k>250000:raise ValueError("Validation index budget exceeded")
     rows=[records[i-1] for i in ids];n=len(rows)
-    dropped={s["column"] for s in m["pipeline_spec"] if s["method"]=="drop"}
+    dropped=set(m.get("excluded_features", [])) | {s["column"] for s in m["pipeline_spec"] if s["method"]=="drop"}
     if timestamp==target or timestamp>=len(cols) or timestamp < -1:raise ValueError("Invalid timestamp column")
-    features=[j for j in range(len(cols)) if j!=target and j not in dropped and (mode!="walk" or j!=timestamp)]
+    outer_timestamp=cols.index(m["timestamp_column"]) if m.get("timestamp_column") is not None else -1
+    features=[j for j in range(len(cols)) if j not in (target,outer_timestamp) and j not in dropped and (mode!="walk" or j!=timestamp)]
     if not features:raise ValueError("No retained features for fold isolation")
     groups=related_groups(rows,features,group)
     rng=random.Random(seed);tests=[[] for _ in range(k)]

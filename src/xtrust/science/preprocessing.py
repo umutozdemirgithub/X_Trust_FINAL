@@ -118,7 +118,7 @@ def _split(rows, feature_indices, group, mode, train_pct, val_pct, seed, target)
     return {key:[rows[i] for i in allocation[j]] for j,key in enumerate(PARTS)},len(groups),desired
 
 
-def prepare(records, columns, fingerprint, target, group, mode, train_pct, val_pct, seed, dedup, steps, timestamp=-1, *, fixed_fold=None):
+def prepare(records, columns, fingerprint, target, group, mode, train_pct, val_pct, seed, dedup, steps, timestamp=-1, excluded_features=None, *, fixed_fold=None, identifier_column=-1):
     """Target never transformed; group and original retained-feature keys never cross splits."""
     columns=list(columns)
     ncol=len(columns)
@@ -135,9 +135,14 @@ def prepare(records, columns, fingerprint, target, group, mode, train_pct, val_p
         if any(len(r)!=ncol for r in records):raise ValueError("Invalid record width")
         timestamp_values(records,timestamp)
     else:timestamp=-1
+    excluded=list(excluded_features or [])
+    if any(type(j) is not int or j not in range(ncol) or j in (target,group,timestamp) for j in excluded) or len(set(excluded))!=len(excluded):
+        raise ValueError("Invalid excluded feature indices")
+    if type(identifier_column) is not int or (identifier_column != -1 and identifier_column not in excluded):
+        raise ValueError("Identifier must be an excluded source column")
     normalized=[]
-    terminal=set()
-    dropped=set()
+    terminal=set(excluded)
+    dropped=set(excluded)
     for step in steps:
         j,method=int(step["column"]),str(step["method"])
         if j==target or not 0<=j<ncol or method not in METHODS or j in terminal:
@@ -198,6 +203,13 @@ def prepare(records, columns, fingerprint, target, group, mode, train_pct, val_p
     # Original column index -> current column positions. Encoded columns are terminal.
     index_map={i:[i] for i in range(ncol)}
     out_columns=columns.copy()
+    for j in sorted(excluded, reverse=True):
+        out_columns.pop(j)
+        for rows in parts.values():
+            for _,row in rows: row.pop(j)
+        index_map[j]=[]
+        for k in index_map:
+            index_map[k]=[i-1 if i>j else i for i in index_map[k]]
     learned=[]
     fit_assets={}
     def shift(j, delta):
@@ -360,7 +372,7 @@ def prepare(records, columns, fingerprint, target, group, mode, train_pct, val_p
               "requested_counts":desired,"counts":{k:len(v) for k,v in parts.items()},"source_rows":len(records),
               "eligible_rows":len(eligible),"removed_exact_duplicates":removed,"deduplicate":bool(dedup),
               "related_groups":group_count,"cross_partition_raw_groups":0,"fit_scope":"train_only" if not any(s["method"] in ORDERED for s in normalized) else "train_fit_and_partition_local_ordered",
-              "source_columns":columns,"output_columns":out_columns,"target_output_index":target_out,
+              "identifier_column":columns[identifier_column] if identifier_column>=0 else None,"excluded_features":excluded,"source_columns":columns,"output_columns":out_columns,"target_output_index":target_out,
               "missing_feature_cells":missing,"before_missing_feature_cells":before_missing,"advisor_train_only":advisor[:32],"class_counts":class_counts,"retrospective_future_values":retrospective,"fitted_exportable":not any(s["method"] in ORDERED for s in normalized),"pipeline_spec":normalized,"leakage_flags":leakage_flags[:32],"validation_advice":validation_advice,"train_distributions":distributions,"train_blank_by_feature":quality,"nonfinite_feature_tokens":nonfinite,"steps":learned,
               "warnings":["Raw retained-feature and optional group isolation only; not a guarantee against all forms of leakage.",
                           "Ordered mode assumes input row order is chronological; timestamps are not verified.",

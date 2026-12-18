@@ -73,6 +73,12 @@ def validate_plan(plan, columns):
                 clean["predictors"]=pp
         steps.append(clean)
     result={"schema":"xtrust-pipeline-draft-v1","columns":list(columns),"target":target,"group":group,"mode":mode,"train":train,"validation":val,"seed":seed,"dedup":plan["dedup"],"steps":steps}
+    excluded=plan.get("excluded_features", [])
+    if not isinstance(excluded,list) or any(type(j) is not int or j not in range(n) or j in (target,group,timestamp if mode=="chronological" else -1) for j in excluded) or len(set(excluded))!=len(excluded):raise ValueError("Invalid excluded features")
+    identifier=plan.get("identifier_column",-1)
+    if type(identifier) is not int or not -1<=identifier<n or (identifier>=0 and identifier not in excluded):raise ValueError("Invalid identifier column")
+    if identifier>=0:result["identifier_column"]=identifier
+    if excluded:result["excluded_features"]=excluded
     if mode=="chronological":result["timestamp"]=timestamp
     return result
 
