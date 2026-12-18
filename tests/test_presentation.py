@@ -10,12 +10,12 @@ def test_module_inventory():
 
 def test_translations():
     for key in TEXT:
-        assert tr(key, 'en') and tr(key, 'tr')
+        assert tr(key, "en") and tr(key, "tr")
     with pytest.raises(ValueError):
-        tr('pending', 'invalid')
+        tr("pending", "invalid")
 
 
 def test_palettes():
-    assert '#5EEAD4' in theme(True)
-    assert '#087F78' in theme(False)
+    assert "#5EEAD4" in theme(True)
+    assert "#087F78" in theme(False)
     assert theme(True) != theme(False)

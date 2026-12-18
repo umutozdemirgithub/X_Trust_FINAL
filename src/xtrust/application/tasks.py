@@ -1,4 +1,5 @@
 """Single active task controller, independent of presentation frameworks."""
+
 from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from threading import Event, Lock
@@ -13,16 +14,32 @@ class TaskController:
         self._cancel = Event()
         self._closed = False
 
-    def start(self, command: list[str], timeout: float, log: Path, *, memory_limit_bytes: int | None = None, cpu_budget_seconds: float | None = None) -> Future[Result]:
+    def start(
+        self,
+        command: list[str],
+        timeout: float,
+        log: Path,
+        *,
+        memory_limit_bytes: int | None = None,
+        cpu_budget_seconds: float | None = None,
+    ) -> Future[Result]:
         if not command or timeout <= 0:
-            raise ValueError('Invalid task parameters')
+            raise ValueError("Invalid task parameters")
         with self._lock:
             if self._closed:
-                raise RuntimeError('Controller closed')
+                raise RuntimeError("Controller closed")
             if self._future is not None and not self._future.done():
-                raise RuntimeError('Task already active')
+                raise RuntimeError("Task already active")
             self._cancel = Event()
-            self._future = self._executor.submit(run, list(command), timeout, self._cancel, log, memory_limit_bytes=memory_limit_bytes, cpu_budget_seconds=cpu_budget_seconds)
+            self._future = self._executor.submit(
+                run,
+                list(command),
+                timeout,
+                self._cancel,
+                log,
+                memory_limit_bytes=memory_limit_bytes,
+                cpu_budget_seconds=cpu_budget_seconds,
+            )
             return self._future
 
     def cancel(self) -> bool:
