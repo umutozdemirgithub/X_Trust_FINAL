@@ -81,6 +81,9 @@ def _metrics(task,y,p,prob,labels,nfeatures,score=None,quantile=None):
                 "Pearson":_safe(pearsonr(y,p).statistic) if len(y)>1 and np.ptp(y)>0 and np.ptp(p)>0 else None,
                 "Spearman":_safe(spearmanr(y,p).statistic) if len(y)>1 and np.ptp(y)>0 and np.ptp(p)>0 else None,
                 **({"Pinball Loss":_safe(m.mean_pinball_loss(y,p,alpha=quantile))} if quantile is not None else {})}
+    if len(labels)>2:
+        from xtrust.science.multiclass_metrics import evaluate
+        return evaluate(y,p,labels,prob)["metrics"]
     pos=labels[1]; binary=(y==pos).astype(int)
     both=len(set(y))==2
     rank=prob if score is None else score
@@ -113,6 +116,11 @@ def _charts(task, predictions, labels):
         q=probplot(resid,fit=False) if len(y)>1 else ([],[])
         return {"actual":pairs(y,p),"residual":pairs(p,resid),"identity":[[low,low],[high,high]],
                 "hist":pairs(edges[:-1],counts),"hist_end":float(edges[-1]),"qq":pairs(*q) if len(q[0]) else []}
+    if len(labels)>2:
+        from xtrust.science.multiclass_metrics import evaluate
+        report=evaluate(y,p,labels,[r["probabilities"] for r in predictions])
+        cm=np.asarray(report["confusion"]); denom=cm.sum(axis=1,keepdims=True)
+        return {"confusion":cm.tolist(),"normalized":np.divide(cm,denom,out=np.zeros_like(cm,dtype=float),where=denom!=0).tolist(),"roc":[],"pr":[],"per_class":report["per_class"]}
     prob=np.asarray([r["probability"] if "probability" in r else r["decision_score"] for r in predictions]); binary=(y==labels[1]).astype(int)
     cm=m.confusion_matrix(y,p,labels=labels); denom=cm.sum(axis=1,keepdims=True)
     norm=np.divide(cm,denom,out=np.zeros_like(cm,dtype=float),where=denom!=0)
@@ -145,7 +153,9 @@ def run_experiment(records,prepared,task,name,mode,k,seed,gap,param):
         raise ValueError("Model stage budget: 30,000 rows / 500,000 raw cells.")
     started=time.perf_counter();proc=psutil.Process();rss0=proc.memory_info().rss;cpu0=proc.cpu_times()
     labels=sorted({str(row[m["target_output_index"]]) for _,row in prepared.partitions["train"]}) if task=="classification" else []
-    if task=="classification" and len(labels)!=2:raise ValueError("Stage C supports exactly two outer-training classes; multiclass/multilabel comes later.")
+    if task=="classification" and not 2<=len(labels)<=20:raise ValueError("Classification requires 2–20 training classes.")
+    multi=len(labels)>2
+    if multi and name=="svm":raise ValueError("Multiclass SVM score evaluation is not yet supported.")
     ts=m.get("timestamp_column")
     plan=None if mode in ("holdout","test") else plan_validation(records,prepared,mode,k,seed,m["source_columns"].index(ts) if ts else -1,gap)
     folds=plan["folds"] if plan else [None]
@@ -164,13 +174,13 @@ def run_experiment(records,prepared,task,name,mode,k,seed,gap,param):
                 raise ValueError("Missing training class or unknown evaluation class")
             if name=="knn" and len(x)*len(z)*len(features)>30_000_000:
                 raise ValueError("KNN prediction work budget exceeded")
-            model=build(task,name,chosen,seed,len(x),len(features));params=serial_params(model)
+            model=build(task,name,chosen,seed,len(x),len(features),len(labels));params=serial_params(model)
             tick=time.perf_counter()
             with warnings.catch_warnings(record=True) as ws:
                 warnings.simplefilter("always",ConvergenceWarning)
                 # External estimators require stable integer class encoding; no evaluation rows enter fit.
                 external=name in BOOSTING
-                encoded=(y==labels[1]).astype(int) if external and task=="classification" else y
+                encoded=np.asarray([labels.index(v) for v in y]) if external and task=="classification" else y
                 train_x,eval_x=x,z
                 history={}
                 if name=="xgb":
@@ -182,7 +192,7 @@ def run_experiment(records,prepared,task,name,mode,k,seed,gap,param):
                     names=[f"f{i}" for i in range(len(features))]
                     train_x=pd.DataFrame(x,columns=names);eval_x=pd.DataFrame(z,columns=names)
                     model.fit(train_x,encoded,eval_set=[(train_x,encoded)],eval_names=["train"],
-                              eval_metric="rmse" if task=="regression" else "binary_logloss",
+                              eval_metric="rmse" if task=="regression" else ("multi_logloss" if multi else "binary_logloss"),
                               callbacks=[log_evaluation(0)])
                     history=model.evals_result_["train"]
                 elif name=="cat":
@@ -194,13 +204,13 @@ def run_experiment(records,prepared,task,name,mode,k,seed,gap,param):
                 predict_tick=time.perf_counter()
                 pred=np.asarray(model.predict(eval_x)).reshape(-1)
                 positive=1 if external else labels[1] if task=="classification" else None
-                prob=model.predict_proba(eval_x)[:,list(model.classes_).index(positive)] if task=="classification" and name!="svm" else None
+                prob=model.predict_proba(eval_x)[:,[list(model.classes_).index(v) for v in (range(len(labels)) if external else labels)]] if multi else model.predict_proba(eval_x)[:,list(model.classes_).index(positive)] if task=="classification" and name!="svm" else None
                 if external and task=="classification":
-                    if not np.isin(pred,[0,1]).all():raise ValueError("Unexpected encoded prediction")
+                    if not np.isin(pred,range(len(labels))).all():raise ValueError("Unexpected encoded prediction")
                     pred=np.asarray(labels)[pred.astype(int)]
                 score=model.decision_function(z) if task=="classification" and name=="svm" else None
                 predict_ms=(time.perf_counter()-predict_tick)*1000
-            if any(issubclass(w.category,ConvergenceWarning) for w in ws):raise ValueError("Model did not converge; review scaling and parameters")
+            if name!="mlp" and any(issubclass(w.category,ConvergenceWarning) for w in ws):raise ValueError("Model did not converge; review scaling and parameters")
             notes.extend(str(w.message) for w in ws)
             if task=="regression" and not np.isfinite(pred).all():raise ValueError("Nonfinite predictions")
             if prob is not None and not np.isfinite(prob).all():raise ValueError("Nonfinite probabilities")
@@ -213,10 +223,12 @@ def run_experiment(records,prepared,task,name,mode,k,seed,gap,param):
                     "fit_scope":"fold_train_only" if fold else "outer_train_only","metrics":metrics,"features":features,
                     "pipeline_fit_sha256":digest({"steps":[{k:v for k,v in step.items() if k not in ("changed_cells_or_rows","unseen","fallback_counts")} for step in fit.manifest["steps"]],"fit_assets":fit.fit_assets}),
                     "elapsed_ms":round((time.perf_counter()-tick)*1000,2),"fit_ms":round(fit_ms,2),"predict_ms":round(predict_ms,2),"native_importance":fold_importance}
+            if name=="mlp":
+                summary["training_loss"]={"metric":"Training objective (sklearn MLP)","values":[float(v) for v in model.loss_curve_]}
             if name in BOOSTING:
-                metric_name={"xgb":"rmse" if task=="regression" else "logloss",
-                             "lgbm":"rmse" if task=="regression" else "binary_logloss",
-                             "cat":"RMSE" if task=="regression" else "Logloss"}[name]
+                metric_name={"xgb":"rmse" if task=="regression" else ("mlogloss" if multi else "logloss"),
+                             "lgbm":"rmse" if task=="regression" else ("multi_logloss" if multi else "binary_logloss"),
+                             "cat":"RMSE" if task=="regression" else ("MultiClass" if multi else "Logloss")}[name]
                 curve=[float(v) for v in history[metric_name]]
                 if not curve or not np.isfinite(curve).all():raise ValueError("Nonfinite boosting training history")
                 summary["training_loss"]={"metric":"RMSE" if task=="regression" else "Log Loss",
@@ -224,10 +236,10 @@ def run_experiment(records,prepared,task,name,mode,k,seed,gap,param):
             summaries.append(summary)
             for j,i in enumerate(va):
                 predictions.append({"record":i,"fold":n,"actual":a[j].item(),"predicted":pred[j].item(),
-                                    **({"probability":float(prob[j])} if prob is not None else {}),
+                                    **({"probabilities":prob[j].tolist()} if multi else {"probability":float(prob[j])} if prob is not None else {}),
                                     **({"decision_score":float(score[j])} if score is not None else {})})
     all_y=np.asarray([r["actual"] for r in predictions]);all_p=np.asarray([r["predicted"] for r in predictions])
-    all_prob=np.asarray([r["probability"] for r in predictions]) if task=="classification" and name!="svm" else None
+    all_prob=np.asarray([r["probabilities" if multi else "probability"] for r in predictions]) if task=="classification" and name!="svm" else None
     all_score=np.asarray([r["decision_score"] for r in predictions]) if name=="svm" else None
     aggregate=_metrics(task,all_y,all_p,all_prob,labels,len(summaries[0]["features"]),all_score,quantile)
     mean={};sd={}
@@ -243,7 +255,8 @@ def run_experiment(records,prepared,task,name,mode,k,seed,gap,param):
         counts=[sum(r[m["target_output_index"]]==label for _,r in prepared.partitions["train"]) for label in labels]
         if min(counts)/sum(counts)<.25:advisor.append("Training class imbalance detected; review class-aware measures.")
     if m["leakage_flags"]:advisor.append("Review unique predictors/identifiers highlighted by the preprocessing auditor.")
-    if name in ("svm","svr","knn","huber","lasso","elasticnet","logistic"):
+    if name=="mlp":advisor.append("MLP training objective is not validation loss. Epoch limit warnings indicate convergence is not established.")
+    if name in ("mlp","svm","svr","knn","huber","lasso","elasticnet","logistic"):
         advisor.append("Scale continuous predictors inside each training fold; model fit can be sensitive to feature units.")
     if name=="svm":advisor.append("SVM uses raw decision scores for ROC/PR; Log Loss and Brier Score are N/A without calibrated probabilities. Fold mean AUC is preferable to pooled AUC when decision score scales differ.")
     if name=="quantile":advisor.append("Quantile regression estimates conditional quantile, not necessarily the conditional mean. Pinball Loss is scored at the requested quantile.")
@@ -260,14 +273,14 @@ def run_experiment(records,prepared,task,name,mode,k,seed,gap,param):
     charts["importance"]=[list(v) for v in ranked[:20]]
     charts["fit_times"]=[[str(f["fold"]),f["fit_ms"]] for f in summaries]
     charts["predict_times"]=[[str(f["fold"]),f["predict_ms"]] for f in summaries]
-    if name in BOOSTING:
+    if name in (*BOOSTING,"mlp"):
         curves=[f["training_loss"]["values"] for f in summaries]
         # Equal fold weighting; only iterations present in every fold.
         charts["training_loss"]=[[i+1,statistics.mean(c[i] for c in curves)] for i in range(min(map(len,curves)))]
     cpu1=proc.cpu_times()
     result={"schema":"xtrust-experiment-v1","id":uuid.uuid4().hex,"created_utc":datetime.now(timezone.utc).isoformat(),
             "source_sha256":m["source_sha256"],"target":m["target"],"task":task,"model":name,"mode":mode,
-            "seed":seed,"parameter":param,"configured_parameters":chosen,"model_label":(REG if task=="regression" else CLS)[name][0],"model_params":params,"labels":labels,"positive_label":labels[1] if labels else None,
+            "seed":seed,"parameter":param,"configured_parameters":chosen,"model_label":(REG if task=="regression" else CLS)[name][0],"model_params":params,"labels":labels,"positive_label":labels[1] if len(labels)==2 else None,
             "outer_counts":m["counts"],"outer_test_used":mode=="test","outer_validation_used":mode=="holdout",
             "pipeline_spec":m["pipeline_spec"],"outer_configuration":{key:m[key] for key in ("source_columns","group_column","timestamp_column","split_mode","seed","requested_percent","deduplicate")},
             "cv_k":k if plan else None,"gap":gap if mode=="walk" else 0,

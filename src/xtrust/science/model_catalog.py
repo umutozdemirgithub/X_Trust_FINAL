@@ -68,6 +68,16 @@ for registry in (REG,CLS):
     registry.update(xgb=("XGBoost",XGB_FIELDS),lgbm=("LightGBM",LGB_FIELDS),cat=("CatBoost",CAT_FIELDS))
 
 
+NEURAL_FIELDS = [numeric("width","Hidden width / Katman genişliği",32,4,128,True),
+                 numeric("layers","Hidden layers / Katman sayısı",2,1,4,True),
+                 choice("activation","Activation","relu",["relu","tanh","logistic"]),
+                 numeric("alpha","L2 regularization",.0001,0,10),
+                 numeric("max_iter","Epoch limit",500,10,1000,True),
+                 numeric("learning_rate_init","Learning rate",.01,.0001,.1)]
+REG["mlp"]=("MLP Regressor",NEURAL_FIELDS)
+CLS["mlp"]=("MLP Classifier",NEURAL_FIELDS)
+
+
 def models(task):
     registry=REG if task=="regression" else CLS if task=="classification" else {}
     return [dict(key=k,label=label,parameters=fields) for k,(label,fields) in registry.items()]
@@ -101,7 +111,7 @@ def configuration(task,name,values):
         raise ValueError("LightGBM num_leaves must not exceed 2^max_depth")
     return result
 
-def build(task,name,params,seed,n,features):
+def build(task,name,params,seed,n,features,nclasses=2):
     from sklearn.linear_model import LinearRegression,Ridge,Lasso,ElasticNet,LogisticRegression,HuberRegressor,QuantileRegressor
     from sklearn.neighbors import KNeighborsClassifier
     from sklearn.tree import DecisionTreeClassifier,DecisionTreeRegressor
@@ -112,6 +122,13 @@ def build(task,name,params,seed,n,features):
     from sklearn.naive_bayes import GaussianNB
     p=dict(params);reg=task=="regression"
     if "class_weight" in p and p["class_weight"]=="none":p["class_weight"]=None
+    if name=="mlp":
+        from sklearn.neural_network import MLPRegressor, MLPClassifier
+        width=p.pop("width"); layers=p.pop("layers")
+        if n*p["max_iter"]*(features*width+(layers-1)*width*width+width)>500_000_000:
+            raise ValueError("MLP work budget exceeded")
+        return (MLPRegressor if reg else MLPClassifier)(**p,hidden_layer_sizes=(width,)*layers,
+            random_state=seed,early_stopping=False,solver="adam")
     if name=="linear":return LinearRegression()
     if name=="ridge":return Ridge(**p)
     if name=="lasso":return Lasso(**p,max_iter=5000,random_state=seed)
@@ -147,19 +164,19 @@ def build(task,name,params,seed,n,features):
         if name=="xgb":
             from xgboost import XGBClassifier, XGBRegressor
             return (XGBRegressor if reg else XGBClassifier)(
-                **p,objective="reg:squarederror" if reg else "binary:logistic",
-                eval_metric="rmse" if reg else "logloss",random_state=seed,
+                **p,objective="reg:squarederror" if reg else ("multi:softprob" if nclasses>2 else "binary:logistic"),
+                eval_metric="rmse" if reg else ("mlogloss" if nclasses>2 else "logloss"),random_state=seed,
                 n_jobs=1,tree_method="hist",device="cpu",verbosity=0)
         if name=="lgbm":
             from lightgbm import LGBMClassifier,LGBMRegressor
             return (LGBMRegressor if reg else LGBMClassifier)(
-                **p,objective="regression" if reg else "binary",random_state=seed,
+                **p,objective="regression" if reg else ("multiclass" if nclasses>2 else "binary"),random_state=seed,
                 n_jobs=1,verbosity=-1,device_type="cpu",deterministic=True,
                 force_col_wise=True,subsample_freq=1)
         from catboost import CatBoostRegressor,CatBoostClassifier
         p["iterations"]=p.pop("n_estimators")
         return (CatBoostRegressor if reg else CatBoostClassifier)(
-            **p,loss_function="RMSE" if reg else "Logloss",random_seed=seed,
+            **p,loss_function="RMSE" if reg else ("MultiClass" if nclasses>2 else "Logloss"),random_seed=seed,
             thread_count=1,task_type="CPU",verbose=False,allow_writing_files=False,
             bootstrap_type="Bayesian",use_best_model=False)
     if name=="gnb":return GaussianNB(**p)

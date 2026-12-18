@@ -6,7 +6,7 @@ ApplicationWindow {
     id: win
     visible: true
     width: 1440; height: 900; minimumWidth: 760; minimumHeight: 650
-    title: "X-Trust | Research Studio — S001B-03-C"
+    title: "X-Trust | Research Studio — S001B-03-D-HF01"
     property bool dark: true
     property bool turkish: false
     property bool compact: false
@@ -61,6 +61,19 @@ ApplicationWindow {
 
     }
     font.family: "Segoe UI"
+    component ThemeCheck: CheckBox {
+        id: themed
+        palette.windowText: win.ink
+        palette.text: win.ink
+        palette.buttonText: win.ink
+        palette.base: win.bg
+        palette.highlight: win.accent
+        contentItem: Text { text: themed.text; color: win.ink; font: themed.font; leftPadding: themed.indicator.width + themed.spacing; verticalAlignment: Text.AlignVCenter; opacity: themed.enabled ? 1 : 0.55 }
+        indicator: Rectangle { implicitWidth: 22; implicitHeight: 22; x: themed.leftPadding; y: (themed.height-height)/2; radius: 4; color: themed.checked ? win.accent : win.bg; border.color: themed.activeFocus ? win.accent : win.edge
+            Text { anchors.centerIn: parent; text: themed.checked ? "✓" : ""; color: win.dark ? "#080e23" : "#ffffff"; font.bold: true }
+        }
+    }
+    function metricLabel(key) { return key === "fit_ms" ? t("Training Time (ms)","Eğitim süresi (ms)") : key === "predict_ms" ? t("Inference Time (ms)","Tahmin süresi (ms)") : key }
     component Txt: Text { renderType: Text.NativeRendering; color: win.ink; font.pixelSize: 14 }
     component SlimBar: ScrollBar {
         id: bar
@@ -81,6 +94,7 @@ ApplicationWindow {
         background: Rectangle { radius: 8; color: b.primary ? win.accent : win.panel; border.color: b.hovered ? win.accent : win.edge; opacity: b.enabled ? 1 : 0.45 }
     }
     property bool modelPage: false
+    property bool arenaPage: false
     property bool prepPage: false
     property bool sciencePage: false
     property int scienceTab: 0
@@ -388,12 +402,12 @@ ApplicationWindow {
                         delegate: Rectangle {
                             required property var modelData; required property int index
                             Layout.fillWidth: true; Layout.preferredHeight: modelData[2] ? 32 : 24
-                            color: (index === 1 && !sciencePage && !prepPage && !modelPage || index === 2 && sciencePage || index === 3 && prepPage || index === 5 && modelPage) ? (dark ? "#203b50" : "#dceff2") : "transparent"; radius: 8
+                            color: (index === 1 && !sciencePage && !prepPage && !modelPage || index === 2 && sciencePage || index === 3 && prepPage || index === 5 && modelPage && !arenaPage || index === 8 && modelPage && arenaPage) ? (dark ? "#203b50" : "#dceff2") : "transparent"; radius: 8
                             RowLayout { anchors.fill: parent; anchors.leftMargin: 8; anchors.rightMargin: 5; spacing: 8
                                 Image { smooth: true; mipmap: true; sourceSize.width: Math.ceil(width * 2); sourceSize.height: Math.ceil(height * 2); visible: modelData[2]!==""; Layout.preferredWidth: 19; Layout.preferredHeight: 19; source: visible ? "icons/nav"+index+(dark?"d":"l")+".svg" : "" }
-                                Txt { visible: !compact; Layout.fillWidth: true; elide: Text.ElideRight; text: t(modelData[0],modelData[1]); color: (index === 1 && !sciencePage && !prepPage && !modelPage || index === 2 && sciencePage || index === 3 && prepPage || index === 5 && modelPage) ? accent : muted; font.pixelSize: modelData[2] ? 13 : 10; font.bold: (index === 1 && !sciencePage && !prepPage && !modelPage || index === 2 && sciencePage || index === 3 && prepPage || index === 5 && modelPage) }
+                                Txt { visible: !compact; Layout.fillWidth: true; elide: Text.ElideRight; text: t(modelData[0],modelData[1]); color: (index === 1 && !sciencePage && !prepPage && !modelPage || index === 2 && sciencePage || index === 3 && prepPage || index === 5 && modelPage && !arenaPage || index === 8 && modelPage && arenaPage) ? accent : muted; font.pixelSize: modelData[2] ? 13 : 10; font.bold: (index === 1 && !sciencePage && !prepPage && !modelPage || index === 2 && sciencePage || index === 3 && prepPage || index === 5 && modelPage && !arenaPage || index === 8 && modelPage && arenaPage) }
                             }
-                            MouseArea { anchors.fill: parent; enabled: [1,2,3,5,14,16].indexOf(index)>=0; cursorShape: enabled?Qt.PointingHandCursor:Qt.ArrowCursor; onClicked: { if(index===1) {win.sciencePage=false;win.prepPage=false;win.modelPage=false} else if(index===3) {win.sciencePage=false;win.prepPage=true;win.modelPage=false} else if(index===5){win.sciencePage=false;win.prepPage=false;win.modelPage=true} else win.openScience(index===14?6:index===16?7:0) } }
+                            MouseArea { anchors.fill: parent; enabled: [1,2,3,5,8,14,16].indexOf(index)>=0; cursorShape: enabled?Qt.PointingHandCursor:Qt.ArrowCursor; onClicked: { if(index===1) {win.sciencePage=false;win.prepPage=false;win.modelPage=false} else if(index===3) {win.sciencePage=false;win.prepPage=true;win.modelPage=false} else if(index===5||index===8){win.sciencePage=false;win.prepPage=false;win.arenaPage=index===8;win.modelPage=true;modelPane.tab=0;if(index===8){compareMode.checked=true;modelPane.tab=backend.labSummary.kind==="comparison"?8:0}} else win.openScience(index===14?6:index===16?7:0) } }
                         }
                     }
                     Item { Layout.fillHeight: true }
@@ -908,7 +922,7 @@ ApplicationWindow {
                                     ColumnLayout{Layout.fillWidth:true;Txt{text:t("Test %","Test %");color:muted}Txt{text:Math.max(0,100-Number(trainBox.currentText)-Number(valBox.currentText))+"%";font.pixelSize:24;color:accent;font.bold:true}}
                                 }
                                 RowLayout{Layout.fillWidth:true
-                                    CheckBox{id:dedupBox;objectName:"prepDedup";enabled:!backend.prepBusy;onToggled:prepPane.markDirty()}
+                                    ThemeCheck{id:dedupBox;objectName:"prepDedup";enabled:!backend.prepBusy;onToggled:prepPane.markDirty()}
                                     Txt{text:t("Remove exact duplicate rows before splitting (optional)","Bölmeden önce birebir tekrarları kaldır (isteğe bağlı)");Layout.fillWidth:true;wrapMode:Text.Wrap}
                                 }
                                 Txt{text:t("Raw retained-feature duplicates stay together. Ordered mode assumes the input is already chronological; conflicting group boundaries are rejected.","Ham, korunan özellik tekrarları aynı kümede tutulur. Sıralı mod verinin kronolojik sıralandığını varsayar; çakışan grup sınırları reddedilir.");Layout.fillWidth:true;wrapMode:Text.Wrap;color:muted}
@@ -1148,7 +1162,15 @@ ApplicationWindow {
                 property var fields: catalog[algorithm.currentIndex]?catalog[algorithm.currentIndex].parameters:[]
                 property var values: ({})
                 onModelKeyChanged: values=({})
-                onTaskKeyChanged: values=({})
+                onTaskKeyChanged: { values=({}); comparisonModels=[]; comparisonMetrics=[]; comparisonParams=({}) }
+                property var comparisonModels: []
+                property var comparisonMetrics: []
+                property var comparisonParams: ({})
+                function comparisonValue(key,f){var p=comparisonParams[key]||{};return p[f.key]===undefined?f.default:p[f.key]}
+                function setComparisonValue(key,f,v){var next=Object.assign({},comparisonParams);var p=Object.assign({},next[key]||{});p[f.key]=v;next[key]=p;comparisonParams=next}
+                function comparisonConfig(){return comparisonModels.map(function(key){var spec=catalog.find(function(m){return m.key===key});var p={};spec.parameters.forEach(function(f){var v=comparisonValue(key,f);p[f.key]=f.kind==="choice"?v:Number(v)});return {name:key,params:p}})}
+                function comparisonValid(){return comparisonModels.every(function(key){var spec=catalog.find(function(m){return m.key===key});return spec&&spec.parameters.every(function(f){var v=comparisonValue(key,f);return f.kind==="choice"?f.choices.indexOf(v)>=0:String(v).trim()!==""&&isFinite(Number(v))&&Number(v)>=f.minimum&&Number(v)<=f.maximum&&(f.kind!=="integer"||Math.floor(Number(v))===Number(v))})})}
+                function toggleChoice(items,key,checked){return checked?items.concat([key]):items.filter(function(x){return x!==key})}
                 property var modeKeys:["holdout","kfold","stratified","group","walk","test"]
                 function valueFor(f){return values[f.key]===undefined?f.default:values[f.key]}
                 function setValue(k,v){var next=Object.assign({},values);next[k]=v;values=next;testConfirm.checked=false}
@@ -1180,7 +1202,7 @@ ApplicationWindow {
                     Txt{text:t("MODELLING / RESEARCH STUDIO","MODELLEME / ARAŞTIRMA STÜDYOSU");color:muted;font.pixelSize:12}
                     RowLayout{
                         Layout.fillWidth:true
-                        Txt{text:t("Scientific Model Training","Bilimsel Model Eğitimi");font.pixelSize:28;font.bold:true;Layout.fillWidth:true;wrapMode:Text.Wrap}
+                        Txt{text:win.arenaPage?t("Model Arena","Model Arenası"):t("Scientific Model Training","Bilimsel Model Eğitimi");font.pixelSize:28;font.bold:true;Layout.fillWidth:true;wrapMode:Text.Wrap}
                         Action{text:t("‹ Preprocessing","‹ Ön İşleme");onClicked:{win.modelPage=false;win.prepPage=true}}
                     }
                     Rectangle{
@@ -1199,7 +1221,7 @@ ApplicationWindow {
                         }
                     }
                     GridLayout{Layout.fillWidth:true;columns:modelPane.availableWidth>850?4:2
-                        Repeater{model:[t("Configuration","Yapılandırma"),t("Training","Eğitim"),t("Metrics","Metrikler"),t("Charts","Grafikler"),t("Validation","Doğrulama"),t("Advisor","Danışman"),t("Experiments","Deneyler"),t("Report","Rapor")]
+                        Repeater{model:[t("Configuration","Yapılandırma"),t("Training","Eğitim"),t("Metrics","Metrikler"),t("Charts","Grafikler"),t("Validation","Doğrulama"),t("Advisor","Danışman"),t("Experiments","Deneyler"),t("Report","Rapor"),t("Comparison","Karşılaştırma")]
                             Action{required property string modelData;required property int index;Layout.fillWidth:true;Layout.preferredWidth:1;primary:modelPane.tab===index;text:modelData;onClicked:modelPane.tab=index}
                         }
                     }
@@ -1208,21 +1230,68 @@ ApplicationWindow {
                             Txt{Layout.fillWidth:true;wrapMode:Text.Wrap;font.bold:true;text:modelPane.metadata.target? t("Dataset: ","Veri: ")+backend.filename+"  •  "+t("Target: ","Hedef: ")+modelPane.metadata.target:t("Run preprocessing first","Önce ön işleme akışını çalıştırın");color:modelPane.metadata.target?accent:hues[2]}
                             Txt{Layout.fillWidth:true;wrapMode:Text.Wrap;color:muted;text:modelPane.metadata.target?t("Train / Validation / Test: ","Eğitim / Doğrulama / Test: ")+modelPane.metadata.counts.train+" / "+modelPane.metadata.counts.validation+" / "+modelPane.metadata.counts.test+"   •   "+modelPane.metadata.split_mode:""}
                             Txt{visible:prepPane.dirty;Layout.fillWidth:true;wrapMode:Text.Wrap;color:hues[2];text:t("The preprocessing draft is not fitted. Run it before training.","Ön işleme taslağı çalıştırılmadı. Modelden önce akışı çalıştırın.")}
-                            Txt{visible:!!modelPane.d.id;Layout.fillWidth:true;wrapMode:Text.Wrap;color:accent;text:t("Displayed experiment: ","Görüntülenen deney: ")+(modelPane.d.model_label||modelPane.d.model)+" · "+modelPane.d.target+" · "+modelPane.d.mode}
+                            Txt{visible:modelPane.tab!==8&&!!modelPane.d.id;Layout.fillWidth:true;wrapMode:Text.Wrap;color:accent;text:t("Displayed experiment: ","Görüntülenen deney: ")+(modelPane.d.model_label||modelPane.d.model)+" · "+modelPane.d.target+" · "+modelPane.d.mode}
                             ProgressBar{visible:backend.modelBusy;indeterminate:true;Layout.fillWidth:true}
                             Txt{visible:backend.modelError!=="";Layout.fillWidth:true;wrapMode:Text.Wrap;color:hues[2];text:backend.modelError}
                             Txt{visible:modelPane.notice!=="";Layout.fillWidth:true;wrapMode:Text.Wrap;color:accent;text:modelPane.notice}
                         }
                     }
+                    Card{visible:modelPane.tab===0&&!compareMode.checked;Layout.fillWidth:true;implicitHeight:multiCfg.implicitHeight+26
+                        ColumnLayout{id:multiCfg;anchors.fill:parent;anchors.margins:13;spacing:8
+                            ThemeCheck{id:showMultiTarget;text:t("Multi-target exploratory validation","Çoklu hedef keşif doğrulaması");checked:false}
+                            ColumnLayout{visible:showMultiTarget.checked;Layout.fillWidth:true;spacing:8
+                            Txt{Layout.fillWidth:true;wrapMode:Text.Wrap;color:muted;text:t("Numeric data only. Separate random 75/25 validation, seed 42. Not suitable for grouped or temporal data.","Yalnızca sayısal veri. Ayrı rastgele %75/%25 doğrulama, seed 42. Grup veya zaman serisi verilerine uygun değildir.")}
+                            ScienceCombo{id:multiTask;Layout.fillWidth:true;model:[t("Multi-label classification","Çok etiketli sınıflandırma"),t("Multi-output regression","Çok hedefli regresyon")]}
+                            ScienceCombo{id:multiAlgorithm;Layout.fillWidth:true;model:multiTask.currentIndex===0?["logistic","tree","rf","extra","mlp"]:["ridge","linear","tree_reg","rf","extra","mlp"]}
+                            Repeater{id:multiRoles;model:cols
+                                RowLayout{required property string modelData;required property int index;Layout.fillWidth:true
+                                    Txt{text:modelData;Layout.fillWidth:true}
+                                    ScienceCombo{objectName:"multiRole"+index;Layout.preferredWidth:150;model:[t("Exclude","Hariç"),t("Predictor","Girdi"),t("Target","Hedef")]}
+                                }
+                            }
+                            Action{Layout.fillWidth:true;text:t("Run multi-target validation","Çoklu hedef doğrulaması");enabled:cols.length>=3&&!backend.prepBusy&&!backend.busy&&!backend.scienceBusy;onClicked:{
+                                var f=[], y=[];for(var i=0;i<cols.length;i++){var role=multiRoles.itemAt(i).children[1].currentIndex;if(role===1)f.push(cols[i]);if(role===2)y.push(cols[i])}
+                                backend.runMultiTarget(f,y,multiTask.currentIndex===0?"multilabel":"multioutput_regression",multiAlgorithm.currentText)
+                            }}
+                            Txt{Layout.fillWidth:true;wrapMode:Text.Wrap;color:hues[2];text:backend.labSummary.error||""}
+                            Txt{Layout.fillWidth:true;visible:!!backend.labSummary.validation_mode;text:t("Validation rows: ","Doğrulama satırları: ")+(backend.labSummary.validation_rows||0)}
+                            Action{Layout.fillWidth:true;visible:backend.labSummary.validation_mode==="random_holdout_75_25";enabled:!backend.prepBusy;text:t("Export multi-target report (JSON)","Çoklu hedef raporunu aktar (JSON)");onClicked:multiExportStatus.text=backend.exportMultiTarget(win.turkish)}
+                            Txt{id:multiExportStatus;Layout.fillWidth:true;wrapMode:Text.Wrap;text:""}
+                            Repeater{model:Object.keys(backend.labSummary.metrics||{})
+                                delegate:RowLayout{required property string modelData;Layout.fillWidth:true
+                                    Txt{Layout.fillWidth:true;text:modelData}
+                                    Txt{text:Number(backend.labSummary.metrics[modelData]).toFixed(4)}
+                                }
+                            }
+                            Repeater{model:backend.labSummary.per_target||[]
+                                delegate:ColumnLayout{required property var modelData;Layout.fillWidth:true
+                                    Txt{text:String(modelData.target);font.bold:true}
+                                    Txt{text:"MAE: "+Number(modelData.MAE).toPrecision(5)+"  RMSE: "+Number(modelData.RMSE).toPrecision(5)+"  R²: "+(modelData.R2===null?"N/A":Number(modelData.R2).toFixed(4))}
+                                }
+                            }
+                            Repeater{model:backend.labSummary.per_label||[]
+                                delegate:ColumnLayout{required property var modelData;Layout.fillWidth:true
+                                    Txt{text:String(modelData.label);font.bold:true}
+                                    Plot{heading:"ROC · "+String(modelData.label);kind:"roc";points:modelData.roc||[];xLabel:"FPR";yLabel:"TPR";subtitle:"AUC: "+(modelData.roc_auc===null?"N/A":Number(modelData.roc_auc).toFixed(4))}
+                                    Plot{heading:"PR · "+String(modelData.label);kind:"pr";points:modelData.pr||[];xLabel:"Recall";yLabel:"Precision";subtitle:"AP: "+(modelData.average_precision===null?"N/A":Number(modelData.average_precision).toFixed(4))}
+                                }
+                            }
+                        }
+                    }
+                    }
                     Card{visible:modelPane.tab===0;Layout.fillWidth:true;implicitHeight:cfg.implicitHeight+26
                         ColumnLayout{id:cfg;anchors.fill:parent;anchors.margins:13;spacing:9
                             Txt{text:t("Model and validation configuration","Model ve doğrulama yapılandırması");font.bold:true;font.pixelSize:18}
+                            RowLayout{Layout.fillWidth:true
+                                Action{text:t("Single Model","Tek model");primary:!compareMode.checked;Layout.fillWidth:true;enabled:!backend.prepBusy;onClicked:compareMode.checked=false}
+                                Action{text:t("Multi-Model Comparison","Çoklu model karşılaştırması");primary:compareMode.checked;Layout.fillWidth:true;enabled:!backend.prepBusy;onClicked:compareMode.checked=true}
+                            }
                             GridLayout{Layout.fillWidth:true;columns:modelPane.availableWidth>700?2:1;columnSpacing:12
                                 ColumnLayout{Layout.fillWidth:true
                                     Txt{text:t("Problem","Problem");color:muted}
-                                    ScienceCombo{id:taskModel;objectName:"modelTask";model:[t("Regression","Regresyon"),t("Binary classification","İkili sınıflandırma")];Layout.fillWidth:true;enabled:!backend.modelBusy;onActivated:{algorithm.currentIndex=0;modelPane.values=({})}}
+                                    ScienceCombo{id:taskModel;objectName:"modelTask";model:[t("Regression","Regresyon"),t("Classification (binary / multiclass)","Sınıflandırma (ikili / çok sınıflı)")];Layout.fillWidth:true;enabled:!backend.modelBusy;onActivated:{algorithm.currentIndex=0;modelPane.values=({})}}
                                 }
-                                ColumnLayout{Layout.fillWidth:true
+                                ColumnLayout{visible:!compareMode.checked;Layout.fillWidth:true
                                     Txt{text:t("Algorithm","Algoritma");color:muted}
                                     ScienceCombo{id:algorithm;objectName:"modelAlgorithm";model:modelPane.models;Layout.fillWidth:true;enabled:!backend.modelBusy;onActivated:{modelPane.values=({});testConfirm.checked=false}}
                                 }
@@ -1243,6 +1312,49 @@ ApplicationWindow {
                                     ScienceCombo{id:gapCount;objectName:"modelGap";model:[0,1,2,3,5,10,20,50];Layout.fillWidth:true;enabled:!backend.modelBusy}
                                 }
                             }
+                            ThemeCheck{id:compareMode;objectName:"compareMode";visible:false;checked:false;onCheckedChanged:if(checked&&validationMode.currentIndex===5)validationMode.currentIndex=0;text:t("Compare multiple models","Birden fazla modeli karşılaştır");enabled:!backend.prepBusy}
+                            ColumnLayout{visible:compareMode.checked;Layout.fillWidth:true
+                                RowLayout{Action{text:t("Select all","Tümünü seç");enabled:!backend.prepBusy;onClicked:modelPane.comparisonModels=modelPane.modelKeys.slice()} Action{text:t("Clear all","Temizle");enabled:!backend.prepBusy;onClicked:modelPane.comparisonModels=[]}}
+                                Txt{text:t("Models","Modeller")+" ("+modelPane.comparisonModels.length+")";font.bold:true}
+                                GridLayout{Layout.fillWidth:true;columns:modelPane.availableWidth>700?3:1
+                                    Repeater{model:modelPane.catalog
+                                        ThemeCheck{required property var modelData;objectName:"compare_model_"+modelData.key;text:modelData.label;checked:modelPane.comparisonModels.indexOf(modelData.key)>=0;enabled:!backend.prepBusy;onClicked:modelPane.comparisonModels=modelPane.toggleChoice(modelPane.comparisonModels,modelData.key,checked)}
+                                    }
+                                }
+                                RowLayout{Action{text:t("Select all metrics","Tüm metrikler");enabled:!backend.prepBusy;onClicked:modelPane.comparisonMetrics=backend.comparisonMetrics(modelPane.taskKey)} Action{text:t("Clear metrics","Metrikleri temizle");enabled:!backend.prepBusy;onClicked:modelPane.comparisonMetrics=[]}}
+                                Txt{text:t("Metrics","Metrikler")+" ("+modelPane.comparisonMetrics.length+")";font.bold:true}
+                                GridLayout{Layout.fillWidth:true;columns:modelPane.availableWidth>700?3:1
+                                    Repeater{model:backend.comparisonMetrics(modelPane.taskKey)
+                                        ThemeCheck{required property string modelData;objectName:"compare_metric_"+modelData;text:win.metricLabel(modelData);checked:modelPane.comparisonMetrics.indexOf(modelData)>=0;enabled:!backend.prepBusy;onClicked:modelPane.comparisonMetrics=modelPane.toggleChoice(modelPane.comparisonMetrics,modelData,checked)}
+                                    }
+                                }
+                                Txt{text:t("Individual model parameters","Modele özel parametreler");font.bold:true}
+                                Repeater{model:modelPane.catalog.filter(function(m){return modelPane.comparisonModels.indexOf(m.key)>=0})
+                                    ColumnLayout{required property var modelData;property var spec:modelData;property bool expanded:true;Layout.fillWidth:true
+                                        RowLayout{Layout.fillWidth:true;Action{text:(expanded?"▾ ":"▸ ")+spec.label;Layout.fillWidth:true;onClicked:expanded=!expanded} Action{text:t("Defaults","Varsayılanlar");enabled:!backend.prepBusy;onClicked:{var p=Object.assign({},modelPane.comparisonParams);delete p[spec.key];modelPane.comparisonParams=p}}}
+                                        GridLayout{visible:expanded;Layout.fillWidth:true;columns:2
+                                            Repeater{model:spec.parameters
+                                                ColumnLayout{required property var modelData;Layout.fillWidth:true
+                                                    Txt{text:modelData.label;wrapMode:Text.Wrap;Layout.fillWidth:true}
+                                                    ScienceCombo{visible:modelData.kind==="choice";model:modelData.choices||[];currentIndex:visible?Math.max(0,model.indexOf(modelPane.comparisonValue(spec.key,modelData))):0;Layout.fillWidth:true;enabled:!backend.prepBusy;onActivated:modelPane.setComparisonValue(spec.key,modelData,currentText)}
+                                                    TextField{objectName:"compare_param_"+spec.key+"_"+modelData.key;visible:modelData.kind!=="choice";text:String(modelPane.comparisonValue(spec.key,modelData));Layout.fillWidth:true;enabled:!backend.prepBusy;color:ink;onTextEdited:modelPane.setComparisonValue(spec.key,modelData,text);background:Rectangle{color:bg;border.color:edge;radius:7}}
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                Txt{Layout.fillWidth:true;wrapMode:Text.Wrap;color:muted;text:t("Independent test is locked during comparison.","Karşılaştırmada bağımsız test kilitlidir.")}
+                                Action{objectName:"runComparison";Layout.fillWidth:true;primary:true;text:t("Train & compare","Eğit ve karşılaştır");enabled:!!modelPane.metadata.target&&!prepPane.dirty&&!backend.prepBusy&&!backend.busy&&!backend.scienceBusy&&modelSeed.acceptableInput&&validationMode.currentIndex!==5&&modelPane.comparisonModels.length>0&&modelPane.comparisonMetrics.length>0&&modelPane.comparisonValid();onClicked:backend.runComparison(modelPane.taskKey,modelPane.comparisonConfig(),modelPane.comparisonMetrics,modelPane.modeKeys[validationMode.currentIndex],Number(foldCount.currentText),Number(modelSeed.text),Number(gapCount.currentText))}
+                                ProgressBar{visible:backend.comparisonBusy;from:0;to:Math.max(1,backend.comparisonProgress.total||1);value:backend.comparisonProgress.done||0;Layout.fillWidth:true}
+                                RowLayout{visible:backend.comparisonBusy;Layout.fillWidth:true
+                                    Txt{Layout.fillWidth:true;text:(backend.comparisonProgress.done||0)+" / "+(backend.comparisonProgress.total||0)+"  "+(backend.comparisonProgress.model||"")}
+                                    Action{objectName:"cancelComparison";text:t("Cancel after current model","Mevcut modelden sonra iptal");onClicked:backend.cancelComparison()}
+                                }
+                                Txt{Layout.fillWidth:true;wrapMode:Text.Wrap;color:hues[2];text:backend.labSummary.error||""}
+                                Action{objectName:"openComparison";visible:backend.labSummary.kind==="comparison";Layout.fillWidth:true;text:t("Open comparison results","Karşılaştırma sonuçlarını aç");onClicked:modelPane.tab=8}
+
+                            }
+                            ColumnLayout{visible:!compareMode.checked;Layout.fillWidth:true
                             Rectangle{Layout.fillWidth:true;Layout.preferredHeight:1;color:edge}
                             RowLayout{Layout.fillWidth:true
                                 Txt{text:t("Model hyperparameters","Model hiperparametreleri");font.pixelSize:17;font.bold:true;Layout.fillWidth:true}
@@ -1263,11 +1375,120 @@ ApplicationWindow {
                             Txt{visible:modelPane.modelKey==="lgbm";text:t("Leaves ≤ 2^max depth","Yaprak sayısı ≤ 2^maksimum derinlik");Layout.fillWidth:true;color:muted}
                             Txt{visible:modelPane.modelKey==="svm";text:t("SVM uses decision scores, not calibrated probabilities. Log Loss/Brier N/A.","SVM karar skoru kullanır; kalibre olasılık üretmez. Log Loss/Brier N/A.");Layout.fillWidth:true;wrapMode:Text.Wrap;color:muted}
                             Txt{visible:["xgb","lgbm","cat"].indexOf(modelPane.modelKey)>=0;text:t("CPU boosting · one thread · train-only objective history · no early stopping","CPU boosting · tek iş parçacığı · yalnız eğitim kaybı · erken durdurma yok");color:accent;Layout.fillWidth:true;wrapMode:Text.Wrap}
-                            CheckBox{id:testConfirm;objectName:"modelTestConfirm";visible:validationMode.currentIndex===5;text:t("Final evaluation only – I will not tune on test scores","Yalnız final değerlendirme – test skoruyla ayar yapmayacağım");enabled:!backend.modelBusy}
-                            Txt{Layout.fillWidth:true;wrapMode:Text.Wrap;color:muted;text:t("CV refits the entire stateless preprocessing recipe in each raw outer-training fold. Group and timestamp columns excluded from predictors. Stage C: numeric regression / binary classification.","CV, her ham dış eğitim fold'unda stateless ön işleme tarifini yeniden fit eder. Grup ve zaman sütunları tahmin edici değildir. C aşaması: sayısal regresyon / ikili sınıflandırma.")}
+                            ThemeCheck{id:testConfirm;objectName:"modelTestConfirm";visible:validationMode.currentIndex===5;text:t("Final evaluation only – I will not tune on test scores","Yalnız final değerlendirme – test skoruyla ayar yapmayacağım");enabled:!backend.modelBusy}
+                            Txt{Layout.fillWidth:true;wrapMode:Text.Wrap;color:muted;text:t("CV refits the entire stateless preprocessing recipe in each raw outer-training fold. Group and timestamp columns excluded from predictors. Numeric regression / binary and multiclass classification.","CV, her ham dış eğitim fold'unda stateless ön işleme tarifini yeniden fit eder. Grup ve zaman sütunları tahmin edici değildir. Sayısal regresyon / ikili ve çok sınıflı sınıflandırma.")}
                             Action{objectName:"runModel";primary:true;Layout.fillWidth:true;text:t("▶ Train and evaluate","▶ Eğit ve değerlendir");enabled:!!modelPane.metadata.target&&!prepPane.dirty&&!backend.prepBusy&&!backend.scienceBusy&&!backend.busy&&modelSeed.acceptableInput&&modelPane.validParameters()&&(validationMode.currentIndex!==5||testConfirm.checked);onClicked:modelPane.run()}
+                            }
                         }
                     }
+                    Txt { visible:modelPane.tab===8&&backend.labSummary.kind!=="comparison"; Layout.fillWidth:true; wrapMode:Text.Wrap; text:t("Run a comparison in Configuration first.","Önce Yapılandırma bölümünde karşılaştırma çalıştırın.") }
+                                ColumnLayout{Layout.fillWidth:true;visible:modelPane.tab===8&&backend.labSummary.kind==="comparison"
+                                    property var comparisonRows: backend.labSummary.kind==="comparison" ? (backend.labSummary.rows||[]) : []
+                                    property var metrics: backend.labSummary.kind==="comparison" ? (backend.labSummary.metrics||[]) : []
+                                    id: comparisonResults; objectName:"comparisonResults"
+                                    property var distributions: ((backend.labSummary.statistics||{}).distributions||{})[rankMetric.currentText]||[]
+                                    RowLayout { Layout.fillWidth:true
+                                        Action { objectName:"comparisonExport_json"; text:"JSON"; enabled:!backend.prepBusy; onClicked:comparisonExportStatus.text=backend.exportComparison(win.turkish,"json") }
+                                        Action { objectName:"comparisonExport_csv"; text:"CSV"; enabled:!backend.prepBusy; onClicked:comparisonExportStatus.text=backend.exportComparison(win.turkish,"csv") }
+                                        Action { objectName:"comparisonExport_xlsx"; text:"XLSX"; enabled:!backend.prepBusy; onClicked:comparisonExportStatus.text=backend.exportComparison(win.turkish,"xlsx") }
+                                        Txt { id:comparisonExportStatus; Layout.fillWidth:true; wrapMode:Text.Wrap }
+                                    }
+                                    Txt{Layout.fillWidth:true;wrapMode:Text.Wrap;color:accent;text:t("Comparison protocol: ","Karşılaştırma protokolü: ")+(backend.labSummary.mode||"")+" · "+comparisonResults.comparisonRows.length+" models"}
+                                    Txt{text:t("Model comparison leaderboard","Model karşılaştırma tablosu");font.bold:true;font.pixelSize:17}
+                                    ScienceCombo{id:rankMetric;Layout.fillWidth:true;model:parent.metrics}
+                                    property var sortedRows: {var m=rankMetric.currentText;var lower=["MAE","MSE","RMSE","MAPE (%)","SMAPE (%)","MedAE","Log Loss","fit_ms","predict_ms"].indexOf(m)>=0;var copy=[];for(var i=0;i<comparisonResults.comparisonRows.length;i++)copy.push(comparisonResults.comparisonRows[i]);return copy.sort(function(a,b){var x=a.values[m],y=b.values[m];if(x===null||x===undefined)return y===null||y===undefined?0:1;if(y===null||y===undefined)return -1;return lower?x-y:y-x})}
+                                    Flickable {
+                                        id: comparisonTable
+                                        Layout.fillWidth:true; Layout.preferredHeight: Math.min(420, comparisonGrid.implicitHeight+12)
+                                        contentWidth: comparisonGrid.implicitWidth; contentHeight: comparisonGrid.implicitHeight
+                                        clip:true
+                                        ScrollBar.horizontal: ScrollBar {}
+                                        ScrollBar.vertical: ScrollBar {}
+                                        property var resultRows: parent.sortedRows
+                                        property var metricKeys: parent.metrics
+                                        GridLayout {
+                                            id: comparisonGrid
+                                            columns: comparisonTable.metricKeys.length+1; columnSpacing:12; rowSpacing:8
+                                            Txt { text:t("Model","Model"); font.bold:true; Layout.preferredWidth:180 }
+                                            Repeater { model: comparisonTable.metricKeys
+                                                Txt { required property string modelData; text:win.metricLabel(modelData); font.bold:true; Layout.preferredWidth:145 }
+                                            }
+                                            Repeater {
+                                                model: comparisonTable.resultRows.length*(comparisonTable.metricKeys.length+1)
+                                                Txt {
+                                                    required property int index
+                                                    property int column: index%(comparisonTable.metricKeys.length+1)
+                                                    property var resultRow: comparisonTable.resultRows[Math.floor(index/(comparisonTable.metricKeys.length+1))]||{}
+                                                    property string metric: column?comparisonTable.metricKeys[column-1]:""
+                                                    Layout.preferredWidth: column?145:180; wrapMode:Text.Wrap
+                                                    text: column?fmt((resultRow.values||{})[metric])+(backend.labSummary.mode==="holdout"?"":"\nCV: "+fmt((resultRow.fold_mean||{})[metric])+" ± "+fmt((resultRow.fold_sd||{})[metric])):(resultRow.model||"")
+                                                    color:column?ink:accent
+                                                }
+                                            }
+                                        }
+                                    }
+                                    Txt { text:t("Selected metric comparison","Seçili metrik karşılaştırması"); font.bold:true }
+                                    Repeater { model: parent.sortedRows
+                                        RowLayout {
+                                            required property var modelData
+                                            property var value: modelData.values[rankMetric.currentText]
+                                            property real extent: comparisonResults.sortedRows.reduce(function(a,r){var v=r.values[rankMetric.currentText];return Math.max(a,v===null||v===undefined?0:Math.abs(v))},0.000000001)
+                                            Layout.fillWidth:true
+                                            Txt { text:modelData.model; Layout.preferredWidth:145; wrapMode:Text.Wrap }
+                                            Rectangle { Layout.fillWidth:true; height:18; color:bg; radius:3
+                                                Rectangle { width: parent.width*(value===null||value===undefined?0:Math.abs(value)/extent); height:parent.height; color: value<0?hues[2]:accent; radius:3 }
+                                            }
+                                            Txt { text:fmt(value); Layout.preferredWidth:85 }
+                                        }
+                                    }
+                                    Txt { visible:backend.labSummary.mode!=="holdout"; text:t("Fold distribution (min / Q1 / median / Q3 / max)","Fold dağılımı (min / Q1 / medyan / Q3 / max)"); font.bold:true; Layout.fillWidth:true; wrapMode:Text.Wrap }
+                                    Repeater { model:backend.labSummary.mode==="holdout"?[]:comparisonResults.distributions
+                                        ColumnLayout { required property var modelData; Layout.fillWidth:true
+                                            Txt { text:modelData.model+" (n="+modelData.n+")"; font.bold:true }
+                                            Rectangle {
+                                                Layout.fillWidth:true; height:32; color:bg; visible:!!modelData.five_number
+                                                property var q: modelData.five_number || [0,0,0,0,0]
+                                                property var all: comparisonResults.distributions.filter(function(d){return !!d.five_number})
+                                                property real lo: all.reduce(function(a,d){return Math.min(a,d.five_number[0])},q[0])
+                                                property real hi: all.reduce(function(a,d){return Math.max(a,d.five_number[4])},q[4])
+                                                function pos(v){return 8+(width-16)*(hi===lo?0.5:(v-lo)/(hi-lo))}
+                                                Rectangle { x:parent.pos(parent.q[0]); width:Math.max(1,parent.pos(parent.q[4])-x); y:15; height:2; color:muted }
+                                                Rectangle { x:parent.pos(parent.q[1]); width:Math.max(1,parent.pos(parent.q[3])-x); y:5; height:22; color:accent; opacity:0.55 }
+                                                Rectangle { x:parent.pos(parent.q[2]); width:2; y:4; height:24; color:accent }
+                                            }
+                                            Txt { Layout.fillWidth:true; wrapMode:Text.Wrap; text:modelData.five_number?modelData.five_number.map(function(v){return fmt(v)}).join(" / "):"N/A" }
+                                        }
+                                    }
+                                    Txt { text:t("Relative radar comparison","Göreli radar karşılaştırması"); font.bold:true }
+                                    Canvas {
+                                        id: radarCanvas
+                                        Layout.fillWidth:true; Layout.preferredHeight:300
+                                        property var axes: comparisonResults.metrics
+                                        property var series: backend.labSummary.radar || []
+                                        visible: axes.length >= 3
+                                        onAxesChanged: requestPaint()
+                                        onSeriesChanged: requestPaint()
+                                        onWidthChanged: requestPaint()
+                                        onHeightChanged: requestPaint()
+                                        onPaint: {
+                                            var c=getContext("2d"); c.clearRect(0,0,width,height)
+                                            var n=axes.length; if(n<3)return
+                                            var cx=width/2, cy=height/2, r=Math.max(1,Math.min(width,height)/2-48)
+                                            function point(i,v){var a=2*Math.PI*i/n-Math.PI/2;return [cx+r*v*Math.cos(a),cy+r*v*Math.sin(a)]}
+                                            c.strokeStyle="#718096"; c.lineWidth=1
+                                            for(var level=1;level<=4;level++){c.beginPath();for(var i=0;i<n;i++){var p=point(i,level/4);if(i===0)c.moveTo(p[0],p[1]);else c.lineTo(p[0],p[1])}c.closePath();c.stroke()}
+                                            c.fillStyle="#94a3b8";c.font="11px sans-serif";c.textAlign="center"
+                                            for(var j=0;j<n;j++){var q=point(j,1.2);c.fillText(axes[j],q[0],q[1])}
+                                            for(var k=0;k<series.length;k++){var scores=series[k].scores;if(scores.some(function(v){return v===null||v===undefined}))continue;c.strokeStyle=hues[k%hues.length];c.lineWidth=2;c.beginPath();for(var a=0;a<n;a++){var z=point(a,scores[a]);if(a===0)c.moveTo(z[0],z[1]);else c.lineTo(z[0],z[1])}c.closePath();c.stroke()}
+                                        }
+                                    }
+                                    Repeater { model: radarCanvas.visible ? radarCanvas.series : []
+                                        Txt { required property var modelData; required property int index; color:hues[index%hues.length]; text:modelData.model+(modelData.scores.some(function(v){return v===null||v===undefined})?" (N/A)":"") }
+                                    }
+                                    Txt { Layout.fillWidth:true; wrapMode:Text.Wrap; color:muted; text:t("Radar requires at least three metrics. Relative scores only; incomplete series omitted.","Radar en az üç metrik gerektirir. Göreli puanlar; eksik seriler çizilmez.") }
+                                    Txt { Layout.fillWidth:true; wrapMode:Text.Wrap; color:muted; text:t("Descriptive only; CV folds are dependent.","Yalnızca betimsel; CV fold'ları bağımsız değildir.") }
+                                    Txt { text:t("Bars show absolute magnitude; negative values use a different color.","Çubuklar mutlak büyüklüğü gösterir; negatif değerler farklı renktedir."); color:muted; Layout.fillWidth:true; wrapMode:Text.Wrap }
+                                }
                     ColumnLayout{Layout.fillWidth:true;visible:modelPane.tab===1||modelPane.tab===2
                         Txt{visible:!modelPane.d.id;Layout.fillWidth:true;wrapMode:Text.Wrap;color:muted;text:backend.modelBusy?t("Training is running in a worker thread…","Eğitim arka plan iş parçacığında çalışıyor…"):t("Configure and run an experiment first.","Önce bir deney yapılandırıp çalıştırın.")}
                         GridLayout{visible:!!modelPane.d.id;Layout.fillWidth:true;columns:modelPane.availableWidth>690?4:2
@@ -1309,8 +1530,14 @@ ApplicationWindow {
                         Plot{heading:t("Residual distribution","Hata dağılımı");visible:modelPane.d.task==="regression";kind:"bar";points:modelPane.charts.hist||[];histEnd:modelPane.charts.hist_end||0;xLabel:t("Residual","Hata")}
                         Plot{heading:"Residual Q–Q";visible:modelPane.d.task==="regression";kind:"qq";points:modelPane.charts.qq||[];xLabel:t("Normal quantile","Normal kantil");yLabel:t("Residual","Hata")}
                         Plot{heading:t("Confusion matrix (normalized)","Karışıklık matrisi (normalize)");visible:modelPane.d.task==="classification";kind:"confusion";points:modelPane.charts.normalized||[];labels:modelPane.d.labels||[];subtitle:t("Rows actual / columns predicted","Satırlar gerçek / sütunlar tahmin")}
-                        Plot{heading:t("ROC curve","ROC eğrisi");visible:modelPane.d.task==="classification";kind:"roc";points:modelPane.charts.roc||[];xLabel:"FPR";yLabel:"TPR"}
-                        Plot{heading:t("Precision–Recall curve","Precision–Recall eğrisi");visible:modelPane.d.task==="classification";kind:"pr";points:modelPane.charts.pr||[];xLabel:"Recall";yLabel:"Precision"}
+                        Plot{heading:t("ROC curve","ROC eğrisi");visible:modelPane.d.task==="classification"&&(modelPane.charts.per_class||[]).length===0;kind:"roc";points:modelPane.charts.roc||[];xLabel:"FPR";yLabel:"TPR"}
+                        Plot{heading:t("Precision–Recall curve","Precision–Recall eğrisi");visible:modelPane.d.task==="classification"&&(modelPane.charts.per_class||[]).length===0;kind:"pr";points:modelPane.charts.pr||[];xLabel:"Recall";yLabel:"Precision"}
+                        Repeater{model:modelPane.charts.per_class||[]
+                            delegate:Plot{required property var modelData;heading:t("ROC · ","ROC · ")+String(modelData.label);kind:"roc";points:modelData.roc||[];xLabel:"FPR";yLabel:"TPR";subtitle:"OvR · AUC: "+(modelData.roc_auc===null?"N/A":Number(modelData.roc_auc).toFixed(4))}
+                        }
+                        Repeater{model:modelPane.charts.per_class||[]
+                            delegate:Plot{required property var modelData;heading:t("Precision–Recall · ","Precision–Recall · ")+String(modelData.label);kind:"pr";points:modelData.pr||[];xLabel:"Recall";yLabel:"Precision";subtitle:"OvR · AP: "+(modelData.average_precision===null?"N/A":Number(modelData.average_precision).toFixed(4))}
+                        }
                         Card{visible:modelPane.d.task==="classification";Layout.fillWidth:true;implicitHeight:rawConf.implicitHeight+24
                             ColumnLayout{id:rawConf;anchors.fill:parent;anchors.margins:12
                                 Txt{text:t("Confusion matrix (counts)","Karışıklık matrisi (adet)");font.bold:true}
@@ -1401,10 +1628,10 @@ ApplicationWindow {
                         }
                     }
                     Item { Layout.fillHeight: true }
-                    Txt { text: "S001B-03-C · AURORA"; color: muted; font.pixelSize: 12 }
+                    Txt { text: "S001B-03-D-HF01 · AURORA"; color: muted; font.pixelSize: 12 }
                 }
             }
         }
-        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 30; color: panel; Txt { anchors.verticalCenter: parent.verticalCenter; x: 14; text: "●  X-Trust PREMIUM  /  S001B-03-C  /  CPU "+(telemetry.cpu===undefined?"—":telemetry.cpu+"%")+"   RAM "+(telemetry.ram===undefined?"—":telemetry.ram+"%")+"   APP "+(telemetry.app===undefined?"—":telemetry.app+" MiB"); color: muted; font.pixelSize: 12 } }
+        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 30; color: panel; Txt { anchors.verticalCenter: parent.verticalCenter; x: 14; text: "●  X-Trust PREMIUM  /  S001B-03-D-HF01  /  CPU "+(telemetry.cpu===undefined?"—":telemetry.cpu+"%")+"   RAM "+(telemetry.ram===undefined?"—":telemetry.ram+"%")+"   APP "+(telemetry.app===undefined?"—":telemetry.app+" MiB"); color: muted; font.pixelSize: 12 } }
     }
 }

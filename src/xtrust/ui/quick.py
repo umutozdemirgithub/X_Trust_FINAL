@@ -16,6 +16,9 @@ from xtrust.ui.chart_export import write_chart_png
 
 
 from xtrust.application.explorer import Explorer
+from xtrust.application.comparison import compare, METRICS
+from xtrust.application.comparison_export import export_comparison
+from xtrust.application.multioutput import run_numeric_holdout, export_holdout_report
 from xtrust.application.scientific import report
 
 
@@ -57,10 +60,14 @@ class PrepThread(QThread):
 class LabThread(QThread):
     ready=Signal(object)
     failed=Signal(str)
+    progress=Signal(int,int,str)
     def __init__(self,task,args,parent):
         super().__init__(parent);self.task=task;self.args=args
     def run(self):
-        try:self.ready.emit(self.task(*self.args))
+        try:
+            if self.task is compare:
+                self.ready.emit(self.task(*self.args, progress=self.progress.emit, cancelled=self.isInterruptionRequested))
+            else:self.ready.emit(self.task(*self.args))
         except (ValueError,ArithmeticError,TypeError,KeyError,OSError,IndexError,RecursionError,ImportError,RuntimeError) as exc:self.failed.emit(str(exc))
 
 
@@ -358,6 +365,8 @@ class Bridge(QObject):
         if self.running or self.prep_worker or self.science_worker or self.lab_worker or self.model_worker:return
         self.lab_message={}
         self.lab_worker=LabThread(task,args,self)
+        self.comparison_progress = {}
+        self.lab_worker.progress.connect(self._comparison_progress)
         self.lab_worker.ready.connect(self._lab_ready)
         self.lab_worker.failed.connect(self._lab_failed)
         self.lab_worker.finished.connect(self._lab_finished)
@@ -422,6 +431,67 @@ class Bridge(QObject):
     @Property('QVariantList', notify=modelChanged)
     def modelHistory(self):
         return [{k:r[k] for k in ("id","model","task","mode","target","created_utc","elapsed_ms")} for r in self.model_history]
+
+    @Slot("QVariantList", "QVariantList", str, str)
+    def runMultiTarget(self, features, targets, task, name):
+        if not self.explorer or self.running or self.science_worker or self.prepBusy:
+            return
+        self.lab_message = {}
+        self._lab_start(run_numeric_holdout, (self.explorer.records, list(features), list(targets), task, 42, name))
+
+    @Slot(bool, result=str)
+    def exportMultiTarget(self, turkish):
+        if self.prepBusy or self.lab_message.get("validation_mode") != "random_holdout_75_25":
+            return ""
+        path, _ = QFileDialog.getSaveFileName(None, "Raporu kaydet" if turkish else "Save report", "XTRUST_MULTITARGET.json", "JSON (*.json)")
+        if not path:
+            return ""
+        try:
+            export_holdout_report(self.lab_message, path)
+            return "Rapor kaydedildi" if turkish else "Report saved"
+        except (OSError, ValueError, TypeError, KeyError) as exc:
+            return str(exc)
+
+    @Slot(bool, str, result=str)
+    def exportComparison(self, turkish, fmt):
+        if self.prepBusy or self.lab_message.get('kind') != 'comparison' or fmt not in ('json', 'csv', 'xlsx'):
+            return ''
+        path, _ = QFileDialog.getSaveFileName(None, 'Karşılaştırmayı kaydet' if turkish else 'Save comparison', 'XTRUST_COMPARISON.' + fmt, fmt.upper() + ' (*.' + fmt + ')')
+        if not path:
+            return ''
+        try:
+            export_comparison(self.lab_message, path)
+            return 'Rapor kaydedildi' if turkish else 'Report saved'
+        except (OSError, ValueError, TypeError, KeyError) as exc:
+            return str(exc)
+
+    @Property('QVariantMap', notify=prepChanged)
+    def comparisonProgress(self):
+        return getattr(self, 'comparison_progress', {})
+
+    @Property(bool, notify=prepChanged)
+    def comparisonBusy(self):
+        return self.lab_worker is not None and self.lab_worker.task is compare
+
+    @Slot(int,int,str)
+    def _comparison_progress(self, done, total, name):
+        self.comparison_progress = dict(done=done,total=total,model=name)
+        self.prepChanged.emit()
+
+    @Slot()
+    def cancelComparison(self):
+        if self.comparisonBusy:
+            self.lab_worker.requestInterruption()
+
+    @Slot(str,result="QVariantList")
+    def comparisonMetrics(self, task):
+        return list(METRICS.get(task, ()))
+
+    @Slot(str,"QVariantList","QVariantList",str,int,int,int)
+    def runComparison(self, task, models, metrics, mode, k, seed, gap):
+        if not self.explorer or self.prep_result is None or self.prepBusy or self.running or self.science_worker:
+            return
+        self._lab_start(compare, (self.explorer.records, self.prep_result, task, list(models), list(metrics), mode, k, seed, gap))
 
     @Slot(str,result="QVariantList")
     def modelSpecs(self,task):
