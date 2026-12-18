@@ -1,0 +1,179 @@
+{
+  "date": "2026-12-18",
+  "phase": "S001B-03-B",
+  "status": "OWNER_REPORTED_FUNCTIONAL_ACCEPTANCE_AND_AUTOMATED_GATE_PASS",
+  "source_file": "X_TRUST_S001B_03_B_ADVANCED_MACHINE_LEARNING.zip",
+  "source_sha256": "3ec6ed2b040fabf8b4b496c5cd6084ff74de2d75a5f24287cb5a8a00d2167116",
+  "passed": 34,
+  "failed": 0,
+  "tests": [
+    {
+      "test": "Laptopta uygulama hatasız açılıyor.",
+      "result": "PASS"
+    },
+    {
+      "test": "AURORA Ultra HD tasarımı korunmuş.",
+      "result": "PASS"
+    },
+    {
+      "test": "13 regresyon modeli listeleniyor.",
+      "result": "PASS"
+    },
+    {
+      "test": "10 sınıflandırma modeli listeleniyor.",
+      "result": "PASS"
+    },
+    {
+      "test": "Support Vector Regression çalışıyor.",
+      "result": "PASS"
+    },
+    {
+      "test": "Random Forest Regression çalışıyor.",
+      "result": "PASS"
+    },
+    {
+      "test": "Huber Regression çalışıyor.",
+      "result": "PASS"
+    },
+    {
+      "test": "Quantile Regression çalışıyor.",
+      "result": "PASS"
+    },
+    {
+      "test": "Decision Tree Regression çalışıyor.",
+      "result": "PASS"
+    },
+    {
+      "test": "Extra Trees Regression çalışıyor.",
+      "result": "PASS"
+    },
+    {
+      "test": "Gradient Boosting Regression çalışıyor.",
+      "result": "PASS"
+    },
+    {
+      "test": "Histogram Gradient Boosting Regression çalışıyor.",
+      "result": "PASS"
+    },
+    {
+      "test": "AdaBoost Regression çalışıyor.",
+      "result": "PASS"
+    },
+    {
+      "test": "SVM Classification çalışıyor.",
+      "result": "PASS"
+    },
+    {
+      "test": "Random Forest Classification çalışıyor.",
+      "result": "PASS"
+    },
+    {
+      "test": "Extra Trees Classification çalışıyor.",
+      "result": "PASS"
+    },
+    {
+      "test": "Gradient Boosting Classification çalışıyor.",
+      "result": "PASS"
+    },
+    {
+      "test": "Histogram Gradient Boosting Classification çalışıyor.",
+      "result": "PASS"
+    },
+    {
+      "test": "AdaBoost Classification çalışıyor.",
+      "result": "PASS"
+    },
+    {
+      "test": "Gaussian Naive Bayes çalışıyor.",
+      "result": "PASS"
+    },
+    {
+      "test": "Dinamik hiperparametre paneli çalışıyor.",
+      "result": "PASS"
+    },
+    {
+      "test": "Kernel, Gamma ve C ayarları çalışıyor.",
+      "result": "PASS"
+    },
+    {
+      "test": "Hatalı parametreler engelleniyor.",
+      "result": "PASS"
+    },
+    {
+      "test": "Varsayılan parametreler geri yükleniyor.",
+      "result": "PASS"
+    },
+    {
+      "test": "Pinball Loss gösteriliyor.",
+      "result": "PASS"
+    },
+    {
+      "test": "Özellik önemi grafiği çalışıyor.",
+      "result": "PASS"
+    },
+    {
+      "test": "Eğitim ve tahmin süresi grafikleri çalışıyor.",
+      "result": "PASS"
+    },
+    {
+      "test": "K-Fold ve Stratified K-Fold çalışıyor.",
+      "result": "PASS"
+    },
+    {
+      "test": "Smart Advisor önerileri gösteriliyor.",
+      "result": "PASS"
+    },
+    {
+      "test": "Bilimsel rapor ve ZIP aktarımı çalışıyor.",
+      "result": "PASS"
+    },
+    {
+      "test": "Laptop ekranında pencere boyutlandırma çalışıyor.",
+      "result": "PASS"
+    },
+    {
+      "test": "Açık/koyu tema ve Aurora ON/OFF çalışıyor.",
+      "result": "PASS"
+    },
+    {
+      "test": "S001B-03-A özelliklerinde regresyon yok.",
+      "result": "PASS"
+    },
+    {
+      "test": "Uygulama normal kapanıyor.",
+      "result": "PASS"
+    }
+  ],
+  "scores": {
+    "dark": null,
+    "light": null,
+    "model_ui": null
+  },
+  "notes": "",
+  "provenance": "Owner-reported laptop tests and user-supplied PowerShell output excerpts, not independent execution",
+  "windows_automated": {
+    "initial_run": {
+      "passed": 88,
+      "setup_errors": 25,
+      "cause": "PermissionError in default pytest temp directory",
+      "log_sha256": "8e99dac939f502fa3240d4e326dd668fbc1d1b2999deef2ca2a4275d453273f4"
+    },
+    "rerun": {
+      "status": "PASS",
+      "workaround": "PYTEST_ADDOPTS --basetemp unique project-local directory",
+      "log_sha256": "302ea9fcfbe4881dec6810dc83dcad8c6d2985c876c82c1637c704f0ad3aa3bd",
+      "directly_visible_markers": [
+        "PREPROCESSING QML SMOKE PASS",
+        "ADVANCED PREPROCESSING QML SMOKE PASS",
+        "FITTED PIPELINE AND VALIDATION QML SMOKE PASS",
+        "MODEL TRAINING QML SMOKE PASS",
+        "ADVANCED MODEL QML SMOKE PASS",
+        "S001B-03-B AUTOMATED GATES PASSED",
+        "ALL VALIDATION GATES PASSED"
+      ],
+      "expected_pytest_count": 113,
+      "pytest_count_directly_visible": false,
+      "note": "Attached rerun is tail-truncated at beginning; successful fail-fast batch final marker confirms all gates returned zero, not an independently visible pytest count. Qt native style customization warning repeated 2244 times; fix and retest in next phase. Raw log includes local paths, so only hash and sanitized markers are archived."
+    }
+  }
+}

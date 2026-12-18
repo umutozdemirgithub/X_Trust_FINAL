@@ -1,0 +1,70 @@
+{
+  "date": "2026-12-18",
+  "phase": "S001B-03-B",
+  "checkpoint": "Advanced Machine Learning Models",
+  "status": "FUNCTIONALLY_ACCEPTED_FROZEN_WITH_KNOWN_QT_WARNINGS",
+  "release_status": "NO-GO — complete product not released",
+  "repository": "umutozdemirgithub/X_Trust_FINAL",
+  "branch": "phase/s001b-03-b",
+  "accepted_source_commit": "df87959968b51132966838cec834b45d8edcbb31",
+  "accepted_source_tree": "7aceaae79909caada838b7bd4df9b3a4d4908175",
+  "parent_checkpoint_commit": "67858f16f7a7dc1bac7a8e29b10e934fa15c4370",
+  "source": {
+    "file": "X_TRUST_S001B_03_B_ADVANCED_MACHINE_LEARNING.zip",
+    "size_bytes": 211853,
+    "sha256": "3ec6ed2b040fabf8b4b496c5cd6084ff74de2d75a5f24287cb5a8a00d2167116",
+    "drive_id": "1zrXtSX-SwM6EdJbvZMVVVGT0wQxULzyi",
+    "drive_sha256_verified": true,
+    "git_tree_verified_against_zip": true,
+    "file_count": 196
+  },
+  "physical_acceptance": {
+    "passed": 34,
+    "failed": 0,
+    "scores": {
+      "dark": null,
+      "light": null,
+      "model_ui": null
+    },
+    "provenance": "Owner-reported laptop physical tests; user-supplied raw PowerShell log excerpts",
+    "evidence_drive_id": "1Oe28DDAyEH-LZNRG6rj3LDlcUlbmv6oW",
+    "evidence_sha256": "4f9db051af0da4fd34fd4de377468a4c7b42ecf2938747bbc7bc91ec7e5e73c8",
+    "drive_sha256_verified": true
+  },
+  "local_validation": {
+    "targeted_tests_passed": 113,
+    "qt": "6.8.3",
+    "environment": "Linux offscreen",
+    "architecture": "PASS",
+    "qml_demo": "PASS",
+    "scientific_dashboard": "PASS",
+    "advanced_chart": "PASS",
+    "preprocessing": "PASS",
+    "advanced_preprocessing": "PASS",
+    "scientific_pipeline": "PASS",
+    "lock_syntax": "PASS",
+    "model_training": "PASS",
+    "advanced_models": "PASS",
+    "python": "3.12.16",
+    "sklearn": "1.8.0"
+  },
+  "limitations": [
+    "Owner-reported Windows acceptance; rerun output begins mid-stream, exact pytest count not directly visible but fail-fast batch succeeded. No independent Windows run.",
+    "Visual ratings not supplied. Qt native-style customization warnings remain; set supported style and retest in next phase.",
+    "23 supervised models, numeric regression and binary classification only. External boosting, multiclass/multilabel, optimization pending.",
+    "Bounded input 30,000 rows/500,000 cells; model-specific work guards; no live cancellation.",
+    "Stateless fold-specific preprocessing; heuristic leakage protection is not a guarantee; test evaluation requires explicit confirmation, not permanent lock.",
+    "SVM uses decision scores; probability metrics N/A. Native importance descriptive, not XAI or causal.",
+    "History in memory, ZIP export; model serialization/inference and ONNX/PMML pending. Complete product not released."
+  ],
+  "next_phase_proposed": "S001B-03-C — Advanced Boosting Engine: XGBoost, LightGBM, CatBoost; Windows Basic Qt style and isolated pytest temp directory, no regression.",
+  "recovery": "Download verified Drive source ZIP, verify SHA-256, extract into new folder, INSTALL.bat, TEST_S001B_03_B.bat (use unique project-local --basetemp if required), START_QML.bat. Source commit separate from metadata. Never force-push.",
+  "windows_validation": {
+    "status": "PASS_FAIL_FAST_BATCH",
+    "initial_run": "88 pass, 25 temp-directory setup errors",
+    "rerun": "ALL VALIDATION GATES PASSED",
+    "expected_pytest_count": 113,
+    "pytest_count_directly_visible": false,
+    "known_warnings": "2244 Qt native style customization warnings; fix in next phase without changing accepted source"
+  }
+}
