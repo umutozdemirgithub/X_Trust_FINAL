@@ -1,0 +1,2 @@
+# HF08 candidate (partial)
+Adds vector wave background toggle, 15 navigation SVGs in both themes, KPI ratio bars, system CPU/RAM and process RSS, preview filters, page size and CSV clipboard. Scientific engine unchanged. Preview remains limited to 100 rows and truncated values; clipboard is preview only. Full dataset grid, Excel export, pinning, multi-sort, visual fidelity, QML runtime, Windows EXE and sync remain pending. Existing 11 targeted tests and architecture audit passed; Qt runtime unavailable locally.

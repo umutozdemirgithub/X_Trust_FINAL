@@ -1,0 +1,1 @@
+HF11-A candidate: full snapshot search, column contains, quality filters, paging, CSV export (new file only). HF10 visual baseline retained. Windows QML pending. Multi-sort, Excel, column management and virtualization pending.

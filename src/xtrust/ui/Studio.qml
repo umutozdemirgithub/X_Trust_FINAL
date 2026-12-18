@@ -1,0 +1,797 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+
+ApplicationWindow {
+    id: win
+    visible: true
+    width: 1440; height: 900; minimumWidth: 760; minimumHeight: 650
+    title: "X-Trust | Research Studio — HF11-C3"
+    property bool dark: true
+    property bool turkish: false
+    property bool compact: false
+    property color bg: dark ? "#080e23" : "#eef0fa"
+    property color panel: dark ? "#121d38" : "#ffffff"
+    property color ink: dark ? "#edf3ff" : "#17233c"
+    property color muted: dark ? "#a1b2cd" : "#536781"
+    property color accent: dark ? "#36e6dc" : "#087e83"
+    property var hues: dark ? ["#20fff1","#bb94ff","#ffca70","#ff89ed"] : ["#087e83","#6944b7","#a65c12","#a337a7"]
+    property int numericCount: (p.types || []).filter(function(v){return v === "numeric"}).length
+    property color edge: dark ? "#293850" : "#d5deeb"
+    property var p: backend.profile
+    property var cols: p.columns || []
+    property var rows: p.preview || []
+    property string query: ""
+    property int page: 0
+    property int pageSize: 25
+    property int qualityFilter: 0
+    property bool effects: true
+    property color neon: dark ? "#38fff0" : "#008b91"
+    property var telemetry: backend.telemetry
+    property int sortColumn: -1
+    property bool ascending: true
+    property int missingCount: (p.missing || []).reduce(function(a,b){return a+b},0)
+    property real completeness: p.rows && cols.length ? 1-missingCount/(p.rows*cols.length) : 0
+    property int filterColumn: -1
+    property string filterTerm: ""
+    property int secondary: -1
+    property bool secondaryAscending: true
+    property var hiddenColumns: []
+    property int pinnedColumn: -1
+    property int columnWidth: 140
+    property int selectedRow: -1
+    property int selectedColumn: -1
+    property var visibleColumns: cols.map(function(v,i){return i}).filter(function(i){return hiddenColumns.indexOf(i)<0 && i!==pinnedColumn})
+    onSecondaryChanged: page = 0
+    onSecondaryAscendingChanged: page = 0
+    onSelectionChanged: { selectedRow = -1; selectedColumn = -1 }
+    property var selection: { var revision = p; return backend.explore(query, qualityFilter, sortColumn, ascending, filterColumn, filterTerm, page, pageSize, secondary, secondaryAscending) }
+    property var shown: selection.rows || []
+    onQueryChanged: page = 0
+    onQualityFilterChanged: page = 0
+    onSortColumnChanged: page = 0
+    onAscendingChanged: page = 0
+    onFilterColumnChanged: page = 0
+    onFilterTermChanged: page = 0
+    onPChanged: { page = 0; sortColumn = -1; filterColumn = -1; secondary = -1; hiddenColumns = []; pinnedColumn = -1 }
+    function t(en, tr) { return turkish ? tr : en }
+    color: bg
+    background: Rectangle {
+        color: win.bg
+
+    }
+    font.family: "Segoe UI"
+    component Txt: Text { renderType: Text.NativeRendering; color: win.ink; font.pixelSize: 14 }
+    component SlimBar: ScrollBar {
+        id: bar
+        policy: ScrollBar.AsNeeded
+        implicitWidth: 8; implicitHeight: 8
+        padding: 2
+        contentItem: Rectangle { implicitWidth: 4; implicitHeight: 4; radius: 2; color: bar.pressed ? win.accent : win.muted; opacity: bar.active ? 0.85 : 0.4 }
+        background: Rectangle { color: "transparent" }
+    }
+    component Card: Rectangle { antialiasing: true; radius: 13; border.color: win.edge; border.width: 1
+        gradient: Gradient { GradientStop { position: 0; color: win.dark ? "#192748" : "#ffffff" } GradientStop { position: 1; color: win.panel } }
+    }
+    component Action: Button {
+        id: b
+        property bool primary: false
+        implicitHeight: 40
+        contentItem: Text { renderType: Text.NativeRendering; text: b.text; color: b.primary ? (win.dark ? "#09262b" : "white") : win.ink; font.pixelSize: 13; font.bold: b.primary; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+        background: Rectangle { radius: 8; color: b.primary ? win.accent : win.panel; border.color: b.hovered ? win.accent : win.edge; opacity: b.enabled ? 1 : 0.45 }
+    }
+    property bool sciencePage: false
+    property int scienceTab: 0
+    function openScience(tab) {
+        scienceTab = tab
+        sciencePage = true
+        if (cols.length && !backend.science.column && !backend.scienceBusy)
+            sciencePane.calculate()
+    }
+    function fmt(v) {
+        return v === undefined || v === null ? "—" : typeof v === "number" ? Number(v.toPrecision(6)).toString() : String(v)
+    }
+    component ScienceCombo: ComboBox {
+        id: sc
+        implicitHeight: 40
+        contentItem: Text { text: sc.displayText; color: win.ink; font.pixelSize: 14; leftPadding: 10; rightPadding: 20; verticalAlignment: Text.AlignVCenter; elide: Text.ElideRight }
+        background: Rectangle { color: win.bg; radius: 7; border.color: sc.activeFocus ? win.accent : win.edge }
+        indicator: Text { text: "▾"; color: win.accent; anchors.right: parent.right; anchors.rightMargin: 10; anchors.verticalCenter: parent.verticalCenter }
+    }
+    component Plot: Card {
+        id: plot
+        objectName: "scientificPlot"
+        property string heading: ""
+        property string subtitle: ""
+        property string kind: "bar"
+        property var points: []
+        property var labels: []
+        property string xLabel: ""
+        property string yLabel: ""
+        property var reference: []
+        property var limits: []
+        property real histEnd: 0
+        property bool histConstant: false
+        property bool expanded: false
+        property var hits: []
+        property var selected: null
+        property string exportMessage: ""
+        property color plotBg: win.dark ? "#0c152a" : "#f8fafc"
+        property color gridColor: win.dark ? "#25334d" : "#dce5ee"
+        property color violet: win.dark ? "#bca1ff" : "#7052c9"
+        property color teal: win.dark ? "#34e8d8" : "#087e83"
+        property color amber: win.dark ? "#ffbd69" : "#b46b0e"
+        Layout.fillWidth: true
+        Layout.preferredHeight: expanded ? 540 : 350
+        Layout.alignment: Qt.AlignTop
+        Layout.columnSpan: expanded && parent && parent.columns ? parent.columns : 1
+        border.color: selected ? win.accent : win.edge
+        function pngData() { return graph.toDataURL("image/png") }
+        function exportPng() {
+            if (!points.length) return
+            exportMessage=backend.saveChartPng(pngData(),heading,win.turkish)
+            exportTimer.restart()
+        }
+        Timer { id: exportTimer; interval: 5000; onTriggered: plot.exportMessage="" }
+        function selectAt(x,y) {
+            var best=null, dist=1e20
+            for(var i=0;i<hits.length;i++) {
+                var z=hits[i]
+                if(z.rect && x>=z.x && x<=z.x+z.w && y>=z.y && y<=z.y+z.h) { best=z; break }
+                if(!z.rect) {
+                    var d=(x-z.x)*(x-z.x)+(y-z.y)*(y-z.y)
+                    if(d<dist && d<=625) { best=z;dist=d }
+                }
+            }
+            selected=best
+        }
+        ColumnLayout {
+            anchors.fill: parent; anchors.margins: 13; spacing: 7
+            RowLayout {
+                Layout.fillWidth: true; spacing: 6
+                ColumnLayout {
+                    Layout.fillWidth: true; spacing: 3
+                    Txt { text: plot.heading; font.bold: true; font.pixelSize: 16; Layout.fillWidth: true; wrapMode: Text.Wrap }
+                    Txt { text: plot.subtitle; color: muted; font.pixelSize: 11; Layout.fillWidth: true; wrapMode: Text.Wrap }
+                }
+                Action { text: plot.expanded ? t("Restore","Küçült") : t("Expand","Büyüt"); implicitHeight: 30; implicitWidth: 62; onClicked: plot.expanded=!plot.expanded
+                    ToolTip.visible: hovered; ToolTip.text: plot.expanded?t("Restore chart","Grafiği küçült"):t("Expand chart","Grafiği büyüt") }
+                Action { text: "PNG"; implicitHeight: 30; implicitWidth: 48; enabled: plot.points.length>0; onClicked: plot.exportPng()
+                    ToolTip.visible: hovered; ToolTip.text: t("Export high-resolution chart","Yüksek çözünürlüklü grafik kaydet") }
+            }
+            Rectangle {
+                id: plotSurface
+                Layout.fillWidth: true; Layout.fillHeight: true; color: plot.plotBg; radius: 9; clip: true; border.color: plot.gridColor
+                Canvas {
+                    id: graph
+                    objectName: "scientificCanvas"
+                    width: parent.width*2; height: parent.height*2; scale: .5; transformOrigin: Item.TopLeft
+                    antialiasing: true
+                    onWidthChanged: requestPaint()
+                    onHeightChanged: requestPaint()
+                    onVisibleChanged: if(visible) requestPaint()
+                    Connections {
+                        target: plot
+                        function onPointsChanged(){plot.selected=null;graph.requestPaint()}
+                        function onKindChanged(){graph.requestPaint()}
+                        function onLabelsChanged(){graph.requestPaint()}
+                        function onReferenceChanged(){graph.requestPaint()}
+                        function onLimitsChanged(){graph.requestPaint()}
+                        function onHistEndChanged(){graph.requestPaint()}
+                        function onHistConstantChanged(){graph.requestPaint()}
+                        function onXLabelChanged(){graph.requestPaint()}
+                        function onYLabelChanged(){graph.requestPaint()}
+                        function onHeadingChanged(){graph.requestPaint()}
+                    }
+                    Connections { target: win; function onDarkChanged(){graph.requestPaint()} function onTurkishChanged(){graph.requestPaint()} }
+                    onPaint: {
+                        var c=getContext("2d"); c.resetTransform(); c.clearRect(0,0,width,height);c.scale(2,2)
+                        var w=width/2,h=height/2,p=plot.points||[],hits=[]
+                        plot.selected=null;plot.hits=[]
+                        if(w<120||h<80)return
+                        c.fillStyle=plot.plotBg;c.fillRect(0,0,w,h)
+                        c.font="11px sans-serif";c.textBaseline="middle"
+                        function label(s,x,y,align,color,font) {
+                            c.font=font||"11px sans-serif";c.textAlign=align||"left";c.fillStyle=color||win.muted;c.fillText(String(s),x,y)
+                        }
+                        function cut(s,maxWidth) {
+                            s=String(s);if(maxWidth<10)return ""
+                            var out=s;while(out.length>1&&c.measureText(out).width>maxWidth)out=out.slice(0,-1)
+                            return out===s?s:out.slice(0,-1)+"…"
+                        }
+                        function f(v) {
+                            if(v===null||v===undefined||!isFinite(v))return "—"
+                            if(Math.abs(v)>99999||(Math.abs(v)>0&&Math.abs(v)<.001))return Number(v).toExponential(2)
+                            return Number(v.toPrecision(5)).toString()
+                        }
+                        function stroke(x1,y1,x2,y2,color,lw){
+                            c.strokeStyle=color;c.lineWidth=lw||1;c.beginPath();c.moveTo(x1,y1);c.lineTo(x2,y2);c.stroke()
+                        }
+                        function dash(x1,y1,x2,y2,color){
+                            var len=Math.hypot(x2-x1,y2-y1);if(!len)return
+                            for(var j=0;j<len;j+=10){var a=j/len,b=Math.min(len,j+5)/len;stroke(x1+(x2-x1)*a,y1+(y2-y1)*a,x1+(x2-x1)*b,y1+(y2-y1)*b,color,1.5)}
+                        }
+                        function dot(x,y,r,color){c.fillStyle=color;c.beginPath();c.arc(x,y,r,0,2*Math.PI);c.fill()}
+                        function gradient(x,y0,y1,color){var g=c.createLinearGradient(x,y0,x,y1);g.addColorStop(0,color);g.addColorStop(1,plot.plotBg);return g}
+                        function hit(x,y,caption){hits.push({x:x,y:y,caption:caption,rect:false})}
+                        function rectHit(x,y,ww,hh,caption){hits.push({x:x,y:y,w:ww,h:hh,caption:caption,rect:true})}
+                        function legend(text,color,x,y) { dot(x,y,3.5,color);label(text,x+9,y,"left") }
+                        if(!p.length){label(t("No valid observations","Geçerli gözlem yok"),w/2,h/2,"center",win.muted,"13px sans-serif");return}
+                        if(plot.kind==="heat"){
+                            var n=p.length, left=92, bottomSpace=54, cell=Math.min((w-left-18)/n,(h-bottomSpace-28)/n), origin=Math.max(left,(w-n*cell+50)/2), top=28
+                            if(cell<12)return
+                            function colorFor(v){
+                                if(v===null||v===undefined||!isFinite(v))return plot.gridColor
+                                var a=Math.abs(v), neutral=win.dark?[39,52,75]:[237,241,248], dest=v<0?(win.dark?[190,132,255]:[112,70,191]):(win.dark?[21,210,195]:[5,113,122])
+                                return "rgb("+[0,1,2].map(function(k){return Math.round(neutral[k]*(1-a)+dest[k]*a)}).join(",")+")"
+                            }
+                            for(var i=0;i<n;i++){
+                                label(cut(plot.labels[i],cell-4),origin+(i+.5)*cell,14,"center")
+                                label(cut(plot.labels[i],origin-9),origin-7,top+(i+.5)*cell,"right")
+                                for(var j=0;j<n;j++){
+                                    var v=p[i][j],xx=origin+j*cell,yy=top+i*cell
+                                    c.fillStyle=colorFor(v);c.fillRect(xx+1,yy+1,cell-3,cell-3)
+                                    var fg=v===null||v===undefined?win.muted:Math.abs(v)>.62?(win.dark?"#071424":"#ffffff"):win.ink
+                                    if(cell>=26)label(v===null||v===undefined?"—":Number(v).toFixed(2),xx+cell/2,yy+cell/2,"center",fg,"bold 11px sans-serif")
+                                    rectHit(xx,yy,cell,cell,String(plot.labels[i])+" × "+String(plot.labels[j])+"\nPearson r = "+f(v))
+                                }
+                            }
+                            var gx=origin,gy=top+n*cell+15,gw=n*cell
+                            for(var k=0;k<100;k++){c.fillStyle=colorFor(-1+2*k/99);c.fillRect(gx+gw*k/100,gy,gw/100+1,8)}
+                            label("−1",gx,gy+19,"left");label("0",gx+gw/2,gy+19,"center");label("+1",gx+gw,gy+19,"right")
+                            plot.hits=hits;return
+                        }
+                        if(plot.kind==="category"){
+                            var max=1
+                            for(var i=0;i<p.length;i++)max=Math.max(max,Number(p[i][1]))
+                            var left=Math.min(130,w*.28), right=w-46, top=13, bottom=h-29, band=(bottom-top)/p.length, bh=Math.min(24,band*.64), pw=right-left
+                            for(var i=0;i<p.length;i++){
+                                var y=top+(i+.5)*band, value=Number(p[i][1]), bw=pw*value/max, color=win.hues[i%4]
+                                label(cut(p[i][0],left-12),left-8,y,"right")
+                                c.fillStyle=plot.gridColor;c.fillRect(left,y-bh/2,pw,bh)
+                                if(value>0){c.globalAlpha=.88;c.fillStyle=color;c.fillRect(left,y-bh/2,bw,bh);c.globalAlpha=1}
+                                label(f(value),right+8,y,"left",win.ink,"bold 11px sans-serif")
+                                rectHit(left,y-band/2,pw+42,band,String(p[i][0])+"\n"+t("Count: ","Adet: ")+f(value))
+                            }
+                            label(t("Count","Adet"),left+pw/2,h-12,"center");plot.hits=hits;return
+                        }
+                        var isHist=plot.kind==="bar",isBox=plot.kind==="box",isEcdf=plot.kind==="ecdf",isLine=plot.kind==="line"||isEcdf,isOut=plot.kind==="outlier"
+                        var x0=Infinity,x1=-Infinity,y0=Infinity,y1=-Infinity
+                        for(var i=0;i<p.length;i++){x0=Math.min(x0,Number(p[i][0]));x1=Math.max(x1,Number(p[i][0]));y0=Math.min(y0,Number(p[i][1]));y1=Math.max(y1,Number(p[i][1]))}
+                        if(isHist){y0=0;x1=plot.histEnd;if(plot.histConstant){x0-=.5;x1+=.5}}
+                        if(isBox){x0=0;x1=1}
+                        if(isLine){y0=0;if(isEcdf)y1=1}
+                        if(plot.reference.length===2)for(var i=0;i<2;i++){y0=Math.min(y0,plot.reference[i][1]);y1=Math.max(y1,plot.reference[i][1])}
+                        if(isOut&&plot.limits.length===2){y0=Math.min(y0,plot.limits[0]);y1=Math.max(y1,plot.limits[1])}
+                        function scale(a,b,integer,zero){
+                            if(!isFinite(a)||!isFinite(b))return [0,1,.25]
+                            if(a===b){var pad=Math.max(Math.abs(a)*.05,.5);a-=pad;b+=pad}
+                            if(zero)a=0
+                            var rough=(b-a)/4,pow=Math.pow(10,Math.floor(Math.log(rough)/Math.LN10)),k=rough/pow
+                            var step=(k<=1?1:k<=2?2:k<=2.5?2.5:k<=5?5:10)*pow
+                            if(integer)step=Math.max(1,Math.ceil(step))
+                            return [Math.floor(a/step)*step,Math.ceil(b/step)*step,step]
+                        }
+                        var xs=scale(x0,x1,false,false),ys=isEcdf?[0,1,.25]:scale(y0,y1,isHist,isHist||isLine)
+                        if(!isHist&&!isBox&&x0!==x1&&xs[0]===xs[1])xs=[x0,x1,(x1-x0)/4]
+                        var left=64,right=w-20,top=24,bottom=h-45,pw=right-left,ph=bottom-top
+                        if(pw<40||ph<30||xs[1]===xs[0]||ys[1]===ys[0])return
+                        function sx(x){return left+(x-xs[0])/(xs[1]-xs[0])*pw}
+                        function sy(y){return bottom-(y-ys[0])/(ys[1]-ys[0])*ph}
+                        for(var i=0;i<12;i++){var val=ys[0]+i*ys[2];if(val>ys[1]+ys[2]*.001)break;var y=sy(val);stroke(left,y,right,y,plot.gridColor);label(f(val),left-8,y,"right")}
+                        if(!isBox)for(var i=0;i<12;i++){var val=xs[0]+i*xs[2];if(val>xs[1]+xs[2]*.001)break;var x=sx(val);stroke(x,top,x,bottom,plot.gridColor);label(f(val),x,bottom+14,"center")}
+                        stroke(left,top,left,bottom,win.muted);stroke(left,bottom,right,bottom,win.muted)
+                        if(plot.xLabel)label(cut(plot.xLabel,pw),left+pw/2,h-10,"center",win.ink)
+                        if(plot.yLabel){c.save();c.translate(13,top+ph/2);c.rotate(-Math.PI/2);label(cut(plot.yLabel,ph),0,0,"center",win.ink);c.restore()}
+                        if(isHist){
+                            for(var i=0;i<p.length;i++){
+                                var lo=plot.histConstant?x0:p[i][0],hi=plot.histConstant?x1:(i+1<p.length?p[i+1][0]:plot.histEnd),n=p[i][1],x=sx(lo),bw=Math.max(1,sx(hi)-x),y=sy(n)
+                                c.fillStyle=gradient(x,y,bottom,plot.teal);c.fillRect(x+1,y,Math.max(1,bw-2),bottom-y)
+                                stroke(x+1,y,x+bw-1,y,plot.teal,2)
+                                if(n&&bw>25)label(f(n),x+bw/2,Math.max(top+7,y-9),"center",win.ink,"bold 11px sans-serif")
+                                var range=plot.histConstant?f(p[i][0]):"["+f(lo)+", "+f(hi)+(i===p.length-1?"]":")")
+                                rectHit(x,top,bw,ph,range+"\n"+t("Count: ","Adet: ")+f(n))
+                            }
+                            legend(t("Frequency","Frekans"),plot.teal,left+5,10)
+                        }else if(isBox){
+                            var mid=left+pw*.43,bw=Math.min(94,pw*.32)
+                            var min=sy(p[0][1]),q1=sy(p[1][1]),med=sy(p[2][1]),q3=sy(p[3][1]),max=sy(p[4][1])
+                            stroke(mid,min,mid,max,plot.violet,2);stroke(mid-bw*.32,min,mid+bw*.32,min,plot.violet,2);stroke(mid-bw*.32,max,mid+bw*.32,max,plot.violet,2)
+                            c.fillStyle=gradient(mid,q3,q1,plot.violet);c.fillRect(mid-bw/2,q3,bw,Math.max(2,q1-q3));c.strokeStyle=plot.violet;c.lineWidth=2;c.strokeRect(mid-bw/2,q3,bw,Math.max(2,q1-q3))
+                            stroke(mid-bw/2,med,mid+bw/2,med,plot.teal,3)
+                            var names=["Min","Q1",t("Median","Medyan"),"Q3","Max"],prev=-100
+                            for(var i=4;i>=0;i--){var yy=sy(p[i][1]),ty=Math.min(bottom-(i*13),Math.max(yy,prev+13));prev=ty;stroke(mid+bw/2,yy,mid+bw/2+10,ty,plot.gridColor);label(names[i]+"  "+f(p[i][1]),mid+bw/2+13,ty,"left",win.ink);hit(mid,yy,names[i]+": "+f(p[i][1]))}
+                            legend(t("Median","Medyan"),plot.teal,left+5,10)
+                        }else{
+                            if(isOut&&plot.limits.length===2){
+                                for(var i=0;i<2;i++)dash(left,sy(plot.limits[i]),right,sy(plot.limits[i]),plot.amber)
+                                legend(t("IQR limits","IQR sınırları"),plot.amber,left+5,10)
+                            }else if(plot.reference.length===2){
+                                dash(sx(plot.reference[0][0]),sy(plot.reference[0][1]),sx(plot.reference[1][0]),sy(plot.reference[1][1]),plot.violet)
+                                legend(plot.kind==="qq"?t("Quartile reference","Çeyrek referansı"):t("OLS fit","OLS uyumu"),plot.violet,left+5,10)
+                            }else if(isLine)legend(isEcdf?t("Cumulative probability","Birikimli olasılık"):t("Density","Yoğunluk"),plot.teal,left+5,10)
+                            if(isLine){
+                                function path(){
+                                    c.moveTo(sx(p[0][0]),isEcdf?sy(0):sy(p[0][1]))
+                                    if(isEcdf)c.lineTo(sx(p[0][0]),sy(p[0][1]))
+                                    for(var i=1;i<p.length;i++){if(isEcdf)c.lineTo(sx(p[i][0]),sy(p[i-1][1]));c.lineTo(sx(p[i][0]),sy(p[i][1]))}
+                                }
+                                c.beginPath();path();c.lineTo(sx(p[p.length-1][0]),bottom);c.lineTo(sx(p[0][0]),bottom);c.closePath();c.globalAlpha=.28;c.fillStyle=gradient(left,top,bottom,plot.teal);c.fill();c.globalAlpha=1
+                                c.beginPath();path();c.strokeStyle=plot.teal;c.lineWidth=2.2;c.stroke()
+                            }
+                            for(var i=0;i<p.length;i++){
+                                var x=sx(p[i][0]),y=sy(p[i][1]),flag=isOut&&p[i][2]===1,color=flag?plot.amber:plot.teal
+                                if(!isLine||p.length<20){c.globalAlpha=.19;dot(x,y,flag?7:6,color);c.globalAlpha=.9;dot(x,y,flag?4.5:3.3,color);c.globalAlpha=1}
+                                hit(x,y,(plot.xLabel||"x")+" = "+f(p[i][0])+"\n"+(plot.yLabel||"y")+" = "+f(p[i][1])+(flag?"\n"+t("IQR flag","IQR işareti"):""))
+                            }
+                        }
+                        plot.hits=hits
+                    }
+                }
+                MouseArea {
+                    anchors.fill: parent; hoverEnabled: true; acceptedButtons: Qt.NoButton
+                    onPositionChanged: function(mouse){plot.selectAt(mouse.x,mouse.y)}
+                    onExited: plot.selected=null
+                }
+                Rectangle {
+                    visible: !!plot.selected && !plot.selected.rect
+                    x: plot.selected?plot.selected.x-5:0; y: plot.selected?plot.selected.y-5:0
+                    width: 10; height: 10; radius: 5; color: "transparent"; border.color: win.ink; border.width: 1.5
+                }
+                Rectangle {
+                    visible: !!plot.selected; z: 2; color: win.panel; border.color: win.accent; radius: 6
+                    width: Math.min(parent.width-16, Math.max(108, tip.implicitWidth+20)); height: tip.implicitHeight+14
+                    x: plot.selected?Math.max(8,Math.min(parent.width-width-8,plot.selected.x+12)):0
+                    y: plot.selected?Math.max(8,Math.min(parent.height-height-8,plot.selected.y-height-8)):0
+                    Txt { id: tip; anchors.fill: parent; anchors.margins: 7; text: plot.selected?plot.selected.caption:""; font.pixelSize: 12; wrapMode: Text.Wrap }
+                }
+            }
+            Txt { Layout.fillWidth: true; elide: Text.ElideRight; color: plot.exportMessage?win.accent:win.muted; font.pixelSize: 11
+                text: plot.exportMessage || (plot.selected ? plot.selected.caption.replace(/\n/g,"  ·  ") : t("Hover to inspect values","Değerleri incelemek için grafiğin üzerinde gezinin")) }
+        }
+    }
+    onClosing: function(close) { if (backend.busy) { close.accepted = false; backend.cancel() } else if (backend.scienceBusy) { close.accepted = false } }
+    ColumnLayout {
+        anchors.fill: parent; spacing: 0
+        Rectangle {
+            Layout.fillWidth: true; Layout.preferredHeight: 60; color: panel
+            RowLayout {
+                anchors.fill: parent; anchors.margins: 14; spacing: 14
+                Action { text: "☰"; onClicked: win.compact = !win.compact }
+                Rectangle { width: 38; height: 38; radius: 11; gradient: Gradient { GradientStop { position: 0; color: "#7765e8" } GradientStop { position: 1; color: "#24b9bd" } }
+ Txt { anchors.centerIn: parent; text: "X"; color: "white"; font.bold: true; font.pixelSize: 24 } }
+                Txt { text: "X-TRUST"; font.pixelSize: 23; font.bold: true }
+                Txt { text: " / RESEARCH STUDIO"; color: muted; visible: win.width > 1100 }
+                Item { Layout.fillWidth: true }
+                Action { text: win.effects ? t("Aurora: ON", "Aurora: AÇIK") : t("Aurora: OFF", "Aurora: KAPALI"); primary: win.effects; onClicked: win.effects = !win.effects }
+                Action { text: turkish ? "TR / EN" : "EN / TR"; onClicked: win.turkish = !win.turkish }
+                Action { text: dark ? "☀ Light" : "☾ Dark"; onClicked: win.dark = !win.dark }
+            }
+        }
+        RowLayout {
+            Layout.fillWidth: true; Layout.fillHeight: true; spacing: 16
+            Card {
+                Layout.fillHeight: true; Layout.preferredWidth: compact ? 58 : (win.width < 1000 ? 170 : 220)
+                ScrollView { id: navScroll; anchors.fill: parent; anchors.margins: 8; clip: true; contentWidth: availableWidth
+                    ScrollBar.vertical: SlimBar {}
+                    ScrollBar.horizontal: SlimBar { policy: ScrollBar.AlwaysOff }
+                ColumnLayout {
+                    width: navScroll.availableWidth; spacing: 3
+                    Repeater {
+                        model: [ ["WORKSPACE","ÇALIŞMA ALANI",""], ["Data Hub","Veri Merkezi","▦"], ["Data Analysis","Veri Analizi","◫"], ["Preprocessing","Ön İşleme","≋"], ["MODELLING","MODELLEME",""], ["Model Selection","Model Seçimi","◇"], ["Hyperparameter Opt.","Hiperparametre Opt.","⚙"], ["AutoML Engine","AutoML Motoru","▷"], ["Model Arena","Model Arenası","▥"], ["TRUST & RESEARCH","GÜVEN & ARAŞTIRMA",""], ["Explainable AI","Açıklanabilir YZ","◎"], ["Robustness Lab","Dayanıklılık Lab.","◇"], ["Fairness Lab","Adalet Lab.","⚖"], ["Uncertainty Lab","Belirsizlik Lab.","∿"], ["Smart Advisor","Akıllı Danışman","✦"], ["Experiments","Deney Yöneticisi","◈"], ["Report Center","Rapor Merkezi","▤"], ["Settings & Diagnostics","Ayarlar ve Tanılama","⚙"] ]
+                        delegate: Rectangle {
+                            required property var modelData; required property int index
+                            Layout.fillWidth: true; Layout.preferredHeight: modelData[2] ? 32 : 24
+                            color: (index === 1 && !sciencePage || index === 2 && sciencePage) ? (dark ? "#203b50" : "#dceff2") : "transparent"; radius: 8
+                            RowLayout { anchors.fill: parent; anchors.leftMargin: 8; anchors.rightMargin: 5; spacing: 8
+                                Image { smooth: true; mipmap: true; sourceSize.width: Math.ceil(width * 2); sourceSize.height: Math.ceil(height * 2); visible: modelData[2]!==""; Layout.preferredWidth: 19; Layout.preferredHeight: 19; source: visible ? "icons/nav"+index+(dark?"d":"l")+".svg" : "" }
+                                Txt { visible: !compact; Layout.fillWidth: true; elide: Text.ElideRight; text: t(modelData[0],modelData[1]); color: (index === 1 && !sciencePage || index === 2 && sciencePage) ? accent : muted; font.pixelSize: modelData[2] ? 13 : 10; font.bold: (index === 1 && !sciencePage || index === 2 && sciencePage) }
+                            }
+                            MouseArea { anchors.fill: parent; enabled: [1,2,14,16].indexOf(index)>=0; cursorShape: enabled?Qt.PointingHandCursor:Qt.ArrowCursor; onClicked: { if(index===1) win.sciencePage=false; else win.openScience(index===14?6:index===16?7:0) } }
+                        }
+                    }
+                    Item { Layout.fillHeight: true }
+                    Txt { text: compact ? "●" : "●  LOCAL WORKSPACE"; color: accent; font.pixelSize: 10 }
+                }
+                }
+            }
+            ScrollView {
+                id: scroll; visible: !win.sciencePage; Layout.fillWidth: true; Layout.fillHeight: true; clip: true; contentWidth: availableWidth
+                ScrollBar.vertical: SlimBar {}
+                ScrollBar.horizontal: SlimBar { policy: ScrollBar.AlwaysOff }
+                ColumnLayout {
+                    width: scroll.availableWidth; spacing: 10
+                    Item { Layout.preferredHeight: 4 }
+                    Txt { text: t("WORKSPACE  /  DATA HUB","ÇALIŞMA ALANI  /  VERİ MERKEZİ"); color: muted; font.pixelSize: 12 }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Txt { text: t("Data Hub","Veri Merkezi"); font.pixelSize: 30; font.bold: true; Layout.fillWidth: true }
+                        Action { primary: true; text: t("＋ Import CSV","＋ CSV Yükle"); enabled: !backend.busy && !backend.scienceBusy; onClicked: backend.choose() }
+                        Action { visible: backend.busy; text: t("Cancel","İptal"); onClicked: backend.cancel() }
+                    }
+                    Rectangle {
+                        Layout.fillWidth: true; Layout.preferredHeight: 82; radius: 12; clip: true
+                        color: win.dark ? "#10182e" : "#f5f7ff"
+                        border.color: win.effects ? win.neon : win.edge
+                        Canvas { antialiasing: true; smooth: true;
+                            id: aurora
+                            objectName: "auroraWave"
+                            width: parent.width * 2; height: parent.height * 2; scale: 0.5; transformOrigin: Item.TopLeft; visible: win.effects
+                            onWidthChanged: requestPaint()
+                            onHeightChanged: requestPaint()
+                            onVisibleChanged: if (visible) requestPaint()
+                            Connections { target: win; function onDarkChanged() { aurora.requestPaint() } }
+                            onPaint: {
+                                var c = getContext("2d"); c.resetTransform(); c.clearRect(0,0,width,height); c.scale(2,2); var w=width/2; var h=height/2
+                                for (var i=0; i<18; i++) {
+                                    var g=c.createLinearGradient(0,0,w,0)
+                                    g.addColorStop(0,"transparent"); g.addColorStop(0.35,win.dark?"#845dff":"#9671e8"); g.addColorStop(0.7,win.dark?"#19f9e5":"#20b9c5"); g.addColorStop(1,win.dark?"#ea70ff":"#c37de5")
+                                    c.strokeStyle=g; c.globalAlpha=win.dark?0.30:0.19; c.lineWidth=2+i*0.5
+                                    c.beginPath(); c.moveTo(w*0.20,h*0.9+i*2); c.bezierCurveTo(w*0.48,-h*0.7+i*3,w*0.67,h*1.5-i*3,w,h*0.15+i*2); c.stroke()
+                                }
+                            }
+                        }
+                        Column { anchors.left: parent.left; anchors.leftMargin: 14; anchors.verticalCenter: parent.verticalCenter; spacing: 5
+                            Txt { text: "AURORA / RESEARCH STUDIO"; font.bold: true; color: win.neon }
+                            Txt { text: win.effects ? t("Light waves enabled", "Işık dalgaları açık") : t("Light waves disabled", "Işık dalgaları kapalı"); color: win.muted; font.pixelSize: 12 }
+                        }
+                    }
+                    Txt { text: t("Inspect dataset integrity before scientific modelling.","Bilimsel modelleme öncesi veri bütünlüğünü inceleyin."); color: muted; wrapMode: Text.Wrap; Layout.fillWidth: true }
+                    Card {
+                        Layout.fillWidth: true; Layout.preferredHeight: 36
+                        DropArea { anchors.fill: parent; onDropped: function(drop) { if (drop.hasUrls && drop.urls.length === 1) backend.load(drop.urls[0]) } }
+                        Txt { anchors.centerIn: parent; text: backend.busy ? t("Reading dataset…","Veri okunuyor…") : (cols.length ? t("Dataset loaded  ·  Drop another CSV here","Veri yüklendi  ·  Yeni CSV bırakın") : t("⇩  Drop a CSV or TSV file here","⇩  CSV veya TSV dosyasını buraya bırakın")); color: muted }
+                    }
+                    ProgressBar { Layout.fillWidth: true; visible: backend.busy; value: backend.progress/100 }
+                    Txt { visible: backend.status.length > 0; text: backend.status; color: "#df9b72"; wrapMode: Text.Wrap; Layout.fillWidth: true }
+                    GridLayout {
+                        Layout.fillWidth: true; columns: scroll.availableWidth < 760 ? 2 : 4; columnSpacing: 10; rowSpacing: 10
+                        Repeater {
+                            model: [[t("Records","Satır"),p.rows],[t("Columns","Sütun"),cols.length],[t("Missing cells","Eksik hücre"),(p.missing||[]).reduce(function(a,b){return a+b},0)],[t("Duplicates","Tekrar"),p.duplicates]]
+                            delegate: Card {
+                                required property var modelData; required property int index
+                                Layout.fillWidth: true; Layout.preferredHeight: 112
+                                border.color: hues[index]
+                                RowLayout { anchors.fill: parent; anchors.margins: 10; spacing: 10
+                                    Rectangle { Layout.preferredWidth: 48; Layout.preferredHeight: 48; radius: 24; color: win.dark ? "#23304b" : "#eef0fa"; border.color: hues[index]
+                                        Image { smooth: true; mipmap: true; sourceSize.width: Math.ceil(width * 2); sourceSize.height: Math.ceil(height * 2); anchors.centerIn: parent; width: 30; height: 30; source: "icons/metric"+index+ (dark ? "d" : "l") +".svg" }
+                                    }
+                                    ColumnLayout { Layout.fillWidth: true; spacing: 2
+                                        Txt { text: modelData[0]; color: muted; font.pixelSize: 12; Layout.fillWidth: true; elide: Text.ElideRight }
+                                        Txt { text: cols.length ? String(modelData[1]) : "—"; font.pixelSize: 30; font.bold: true; color: hues[index] }
+                                        Txt { text: !cols.length ? "—" : index===0 ? t("Full dataset","Tüm veri") : index===1 ? t("Features","Özellik") : (100*modelData[1]/Math.max(1,index===2?p.rows*cols.length:p.rows)).toFixed(1)+"%"; color: hues[index]; font.pixelSize: 12 }
+                                        Rectangle { Layout.fillWidth: true; height: 5; radius: 3; color: edge
+                                            Rectangle { height: parent.height; radius: 3; color: hues[index]; width: parent.width*(cols.length ? [1-p.duplicates/Math.max(1,p.rows),numericCount/Math.max(1,cols.length),missingCount/Math.max(1,p.rows*cols.length),p.duplicates/Math.max(1,p.rows)][index] : 0) }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    GridLayout {
+                        Layout.fillWidth: true; columns: scroll.availableWidth >= 760 ? 3 : 1; columnSpacing: 10; rowSpacing: 10
+                        Repeater {
+                            model: 2
+                            delegate: Card {
+                                required property int index
+                                Layout.fillWidth: true; Layout.preferredHeight: 184; border.color: hues[index]
+                                ColumnLayout { anchors.fill: parent; anchors.margins: 10; spacing: 4
+                                    Txt { text: index===0 ? t("Cell completeness","Hücre doluluğu") : t("Column types","Sütun tipleri"); font.bold: true; font.pixelSize: 15 }
+                                    RowLayout { Layout.fillWidth: true; Layout.fillHeight: true; spacing: 8
+                                        Item { Layout.preferredWidth: 100; Layout.preferredHeight: 100
+                                            Canvas { antialiasing: true; smooth: true; width: parent.width * 2; height: parent.height * 2; scale: 0.5; transformOrigin: Item.TopLeft
+                                                property real ratio: index===0 ? completeness : numericCount/Math.max(1,cols.length)
+                                                property color fill: hues[0]
+                                                property color rest: index===0 ? hues[2] : hues[1]
+                                                onWidthChanged: requestPaint()
+                                                onHeightChanged: requestPaint()
+                                                onRatioChanged: requestPaint()
+                                                onFillChanged: requestPaint()
+                                                onRestChanged: requestPaint()
+                                                onPaint: { var c=getContext("2d"); c.resetTransform(); c.clearRect(0,0,width,height); c.scale(2,2); c.lineWidth=13; c.strokeStyle=cols.length?rest:edge; c.beginPath(); c.arc(50,50,41,0,Math.PI*2); c.stroke(); c.strokeStyle=fill; c.beginPath(); c.arc(50,50,41,-Math.PI/2,-Math.PI/2+ratio*Math.PI*2); c.stroke() }
+                                            }
+                                            Txt { anchors.centerIn: parent; text: !cols.length ? "—" : index===0 ? (100*completeness).toFixed(1)+"%" : String(cols.length); font.bold: true; font.pixelSize: 19 }
+                                        }
+                                        ColumnLayout { Layout.fillWidth: true
+                                            Txt { Layout.fillWidth: true; wrapMode: Text.Wrap; font.pixelSize: 12; color: hues[0]; text: index===0 ? t("Present: ","Dolu: ")+(cols.length?p.rows*cols.length-missingCount:"—") : t("Numeric: ","Sayısal: ")+numericCount }
+                                            Txt { Layout.fillWidth: true; wrapMode: Text.Wrap; font.pixelSize: 12; color: index===0?hues[2]:hues[1]; text: index===0?t("Missing: ","Eksik: ")+missingCount:t("Other: ","Diğer: ")+(cols.length-numericCount) }
+                                            Txt { visible: index===0; Layout.fillWidth: true; wrapMode: Text.Wrap; font.pixelSize: 12; color: muted; text: t("Record integrity: ","Kayıt bütünlüğü: ")+(cols.length?(100*(1-p.duplicates/Math.max(1,p.rows))).toFixed(1)+"%":"—") }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Card {
+                            Layout.fillWidth: true; Layout.preferredHeight: 184; border.color: hues[0]
+                            ColumnLayout { anchors.fill: parent; anchors.margins: 10; spacing: 5
+                                Txt { text: t("Feature completeness","Sütun doluluk oranı"); font.bold: true; font.pixelSize: 15 }
+                                ListView { Layout.fillWidth: true; Layout.fillHeight: true; clip: true; model: cols; spacing: 4
+                                    ScrollBar.vertical: SlimBar {}
+                                    delegate: RowLayout { required property string modelData; required property int index; width: ListView.view.width-8; height: 22
+                                        Txt { text: modelData; Layout.preferredWidth: 75; elide: Text.ElideRight; font.pixelSize: 12 }
+                                        Rectangle { Layout.fillWidth: true; height: 8; radius: 4; color: edge
+                                            Rectangle { height: parent.height; radius: 4; width: parent.width*(1-(p.missing[index]||0)/Math.max(1,p.rows)); color: (p.missing[index]||0)>0?hues[2]:hues[0] }
+                                        }
+                                        Txt { text: (100*(1-(p.missing[index]||0)/Math.max(1,p.rows))).toFixed(1)+"%"; font.pixelSize: 12 }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Card {
+                        Layout.fillWidth: true; Layout.preferredHeight: Math.max(340, Math.min(520, 340 + shown.length * 31))
+                        ColumnLayout { anchors.fill: parent; anchors.margins: 14
+                            Txt { text: t("Dataset Explorer · full data","Veri Gezgini · tüm veri")+"  ·  "+selection.total+" / "+(p.rows || 0); font.pixelSize: 17; font.bold: true }
+                            RowLayout { Layout.fillWidth: true
+                                TextField { id: searchBox; Layout.fillWidth: true; placeholderText: t("Search all records…","Tüm kayıtlarda ara…"); placeholderTextColor: muted; color: ink; onTextChanged: searchDelay.restart(); Timer { id: searchDelay; interval: 250; onTriggered: win.query = searchBox.text } background: Rectangle { color: bg; radius: 7; border.color: edge } }
+                                Action { text: "‹"; enabled: page > 0; onClicked: page-- }
+                                Txt { text: (page+1)+" / "+Math.max(1,Math.ceil(selection.total/pageSize)); font.pixelSize: 12 }
+                                Action { text: "›"; enabled: (page+1)*pageSize < selection.total; onClicked: page++ }
+                            }
+                            RowLayout { Layout.fillWidth: true
+                                ComboBox { id: qualityBox; Layout.fillWidth: true; model: [t("All rows","Tüm satırlar"),t("Missing cells","Eksik hücre"),t("Duplicate groups","Tekrar grupları")]; onCurrentIndexChanged: win.qualityFilter=currentIndex }
+                                ComboBox { model: [25,50,100,250]; onActivated: { win.pageSize=Number(currentText); win.page=0 } }
+                                Action { text: t("Copy page","Sayfayı kopyala"); enabled: cols.length>0; onClicked: { var lines=[cols].concat(shown); backend.copyText(lines.map(function(r){return r.map(function(v){return '"'+String(v).replace(/"/g,'""')+'"'}).join(',')}).join('\n')) } }
+                            }
+                            RowLayout { Layout.fillWidth: true
+                                ComboBox { id: filterBox; Layout.preferredWidth: 145; model: [t("All columns","Tüm sütunlar")].concat(cols); onActivated: win.filterColumn = currentIndex - 1 }
+                                TextField { id: filterText; Layout.fillWidth: true; enabled: filterColumn >= 0; placeholderText: t("Column contains…","Sütun içerir…"); color: ink; onTextChanged: win.filterTerm = text; background: Rectangle { color: bg; radius: 7; border.color: edge } }
+                                Action { text: t("Statistics","İstatistik"); enabled: cols.length>0; onClicked: win.openScience(0) }
+                                Action { text: t("Export CSV","CSV aktar"); enabled: cols.length>0; onClicked: backend.exportCsv(query, qualityFilter, sortColumn, ascending, filterColumn, filterTerm, secondary, secondaryAscending) }
+                            }
+                            Txt { visible: !cols.length; text: t("Your records will appear here.","Kayıtlarınız burada görünecek."); color: muted }
+                            RowLayout { Layout.fillWidth: true
+                                ComboBox { id: manage; Layout.fillWidth: true; model: cols }
+                                Action { text: t("Hide/show","Gizle/göster"); enabled: manage.currentIndex>=0; onClicked: { var i=manage.currentIndex; if(i===pinnedColumn) pinnedColumn=-1; hiddenColumns=hiddenColumns.indexOf(i)<0?hiddenColumns.concat([i]):hiddenColumns.filter(function(v){return v!==i}) } }
+                                Action { text: t("Pin","Sabitle"); enabled: manage.currentIndex>=0; onClicked: { var i=manage.currentIndex; hiddenColumns=hiddenColumns.filter(function(v){return v!==i}); pinnedColumn=pinnedColumn===i?-1:i } }
+                                Action { text: "−"; onClicked: columnWidth=Math.max(80,columnWidth-20) }
+                                Action { text: "+"; onClicked: columnWidth=Math.min(360,columnWidth+20) }
+                            }
+                            RowLayout { Layout.fillWidth: true
+                                ComboBox { id: secondaryBox; Layout.fillWidth: true; model: [t("Secondary sort","İkincil sıralama")].concat(cols); onActivated: secondary=currentIndex-1 }
+                                Action { text: secondaryAscending?"↑":"↓"; onClicked: secondaryAscending=!secondaryAscending }
+                                Action { text: t("Reset","Sıfırla"); onClicked: { searchBox.clear(); query=""; filterText.clear(); filterBox.currentIndex=0; filterColumn=-1; qualityBox.currentIndex=0; qualityFilter=0; secondaryBox.currentIndex=0; secondary=-1; sortColumn=-1; page=0 } }
+                                Action { text: t("Copy selection","Seçimi kopyala"); enabled: selectedRow>=0; onClicked: { var r=shown[selectedRow]; backend.copyText(selectedColumn<0?r.map(function(v){return '"'+String(v).replace(/"/g,'""')+'"'}).join(','):String(r[selectedColumn])) } }
+                            }
+                            RowLayout { Layout.fillWidth: true; spacing: 0
+                                Rectangle { width: 48; height: 32; color: edge; Txt { anchors.centerIn: parent; text: "#" } }
+                                Rectangle { visible: pinnedColumn>=0; width: columnWidth; height: 32; color: edge; Txt { anchors.fill: parent; text: "◆ "+(cols[pinnedColumn]||""); elide: Text.ElideRight } }
+                                Item { Layout.fillWidth: true; height: 32; clip: true
+                                    Row { x: -horizontal.contentX
+                                        Repeater { model: visibleColumns; delegate: Rectangle { required property int modelData; width: columnWidth; height: 32; color: edge
+                                            Txt { anchors.fill: parent; anchors.margins: 5; text: ((p.types||[])[modelData]==="numeric"?"# ":"Aa ")+cols[modelData]+(sortColumn===modelData?(ascending?" ↑":" ↓"):" ↕"); elide: Text.ElideRight; font.pixelSize: 12 }
+                                            MouseArea { anchors.fill: parent; onClicked: { if(sortColumn===modelData) ascending=!ascending; else {sortColumn=modelData; ascending=true} } }
+                                        } }
+                                    }
+                                }
+                            }
+                            ListView { id: tableRows; Layout.fillWidth: true; Layout.fillHeight: true; clip: true; model: shown; reuseItems: true
+                                ScrollBar.vertical: SlimBar {}
+                                delegate: Row { id: record; required property var modelData; required property int index; width: tableRows.width; height: 31
+                                    Rectangle { width: 48; height: 31; color: selectedRow===record.index?accent:edge; Txt { anchors.centerIn: parent; text: page*pageSize+record.index+1; font.pixelSize: 12 } MouseArea { anchors.fill: parent; onClicked: {selectedRow=record.index; selectedColumn=-1} } }
+                                    Rectangle { visible: pinnedColumn>=0; width: columnWidth; height: 31; color: panel; Txt { anchors.fill: parent; anchors.margins: 5; text: String(record.modelData[pinnedColumn]||""); elide: Text.ElideRight; font.pixelSize: 12 } MouseArea { anchors.fill: parent; onClicked: {selectedRow=record.index; selectedColumn=pinnedColumn} } }
+                                    Item { width: Math.max(0,record.width-48-(pinnedColumn>=0?columnWidth:0)); height: 31; clip: true
+                                        Row { x: -horizontal.contentX
+                                            Repeater { model: visibleColumns; delegate: Rectangle { required property int modelData; width: columnWidth; height: 31; color: selectedRow===record.index&&(selectedColumn===modelData||selectedColumn<0)?(dark?"#244e60":"#c3e9eb"):String(record.modelData[modelData]).trim()===""?(dark?"#493522":"#fff0d9"):(selection.duplicates||[])[record.index]?(dark?"#3c294e":"#f0defa"):(record.index%2?bg:panel)
+                                                Txt { anchors.fill: parent; anchors.margins: 5; text: String(record.modelData[modelData]).trim()===""?"—":String(record.modelData[modelData]); elide: Text.ElideRight; font.pixelSize: 12 }
+                                                MouseArea { anchors.fill: parent; onClicked: {selectedRow=record.index; selectedColumn=modelData} }
+                                            } }
+                                        }
+                                    }
+                                }
+                            }
+                            Flickable { id: horizontal; Layout.fillWidth: true; Layout.preferredHeight: 14; contentWidth: Math.max(width,visibleColumns.length*columnWidth+48+(pinnedColumn>=0?columnWidth:0)); contentHeight: height; clip: true; ScrollBar.horizontal: SlimBar { policy: ScrollBar.AlwaysOn } }
+
+                        }
+                    }
+                }
+            }
+            ScrollView {
+                id: sciencePane
+                objectName: "sciencePane"
+                visible: win.sciencePage
+                Layout.fillWidth: true; Layout.fillHeight: true; clip: true; contentWidth: availableWidth
+                ScrollBar.vertical: SlimBar {}
+                ScrollBar.horizontal: SlimBar { policy: ScrollBar.AlwaysOff }
+                property var d: backend.science
+                property var s: d.statistics || ({})
+                property var charts: d.charts || ({})
+                property string feedback: ""
+                function calculate() {
+                    feedback = ""
+                    backend.analyze(Math.max(0,statA.currentIndex),Math.max(0,statB.currentIndex))
+                }
+                function copyReport() {
+                    feedback=backend.copyScientificReport(win.turkish)?t("✓ Report copied to clipboard","✓ Rapor panoya kopyalandı"):t("Copy failed — calculate first","Kopyalanamadı — önce hesaplayın")
+                    feedbackTimer.restart()
+                }
+                Timer { id: feedbackTimer; interval: 5000; onTriggered: sciencePane.feedback="" }
+                ColumnLayout {
+                    width: sciencePane.availableWidth; spacing: 10
+                    Item { height: 4 }
+                    Txt { text: t("WORKSPACE  /  DATA ANALYSIS","ÇALIŞMA ALANI  /  VERİ ANALİZİ"); color: muted; font.pixelSize: 12 }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Txt { text: t("Scientific statistics","Bilimsel istatistik"); font.pixelSize: 28; font.bold: true; Layout.fillWidth: true; wrapMode: Text.Wrap }
+                        Action { text: t("‹ Data Hub","‹ Veri Merkezi"); onClicked: win.sciencePage=false }
+                    }
+                    Rectangle {
+                        Layout.fillWidth: true; Layout.preferredHeight: 64; radius: 12; clip: true
+                        color: win.dark ? "#10182e" : "#f5f7ff"
+                        border.color: win.effects ? win.neon : win.edge
+                        Canvas { antialiasing: true; smooth: true;
+                            id: scienceAurora
+                            objectName: "scienceAuroraWave"
+                            width: parent.width * 2; height: parent.height * 2; scale: 0.5; transformOrigin: Item.TopLeft; visible: win.effects
+                            onWidthChanged: requestPaint()
+                            onHeightChanged: requestPaint()
+                            onVisibleChanged: if (visible) requestPaint()
+                            Connections { target: win; function onDarkChanged() { scienceAurora.requestPaint() } }
+                            onPaint: {
+                                var c = getContext("2d"); c.resetTransform(); c.clearRect(0,0,width,height); c.scale(2,2); var w=width/2; var h=height/2
+                                for (var i=0; i<18; i++) {
+                                    var g=c.createLinearGradient(0,0,w,0)
+                                    g.addColorStop(0,"transparent"); g.addColorStop(0.35,win.dark?"#845dff":"#9671e8"); g.addColorStop(0.7,win.dark?"#19f9e5":"#20b9c5"); g.addColorStop(1,win.dark?"#ea70ff":"#c37de5")
+                                    c.strokeStyle=g; c.globalAlpha=win.dark?0.30:0.19; c.lineWidth=2+i*0.5
+                                    c.beginPath(); c.moveTo(w*0.20,h*0.9+i*2); c.bezierCurveTo(w*0.48,-h*0.7+i*3,w*0.67,h*1.5-i*3,w,h*0.15+i*2); c.stroke()
+                                }
+                            }
+                        }
+                        Column { anchors.left: parent.left; anchors.leftMargin: 14; anchors.verticalCenter: parent.verticalCenter; spacing: 5
+                            Txt { text: "AURORA / SCIENTIFIC WORKSPACE"; font.bold: true; color: win.neon }
+                            Txt { text: win.effects ? t("Light waves enabled", "Işık dalgaları açık") : t("Light waves disabled", "Işık dalgaları kapalı"); color: win.muted; font.pixelSize: 12 }
+                        }
+                    }
+                    Txt { Layout.fillWidth: true; text: backend.filename || t("Import a CSV in Data Hub first","Önce Veri Merkezi'nden CSV yükleyin"); color: accent; elide: Text.ElideMiddle }
+                    Card {
+                        Layout.fillWidth: true; implicitHeight: selectors.implicitHeight+24; border.color: accent
+                        ColumnLayout { id: selectors; anchors.fill: parent; anchors.margins: 12
+                            Txt { text: t("Full original dataset • read-only analysis","Orijinal veri setinin tamamı • salt okunur analiz"); color: accent; font.bold: true; Layout.fillWidth: true; wrapMode: Text.Wrap }
+                            RowLayout { Layout.fillWidth: true
+                                ColumnLayout { Layout.fillWidth: true; Txt { text: t("Variable A","Değişken A"); color: muted } ScienceCombo { id: statA; objectName: "scienceVariableA"; model: cols; Layout.fillWidth: true; Layout.preferredWidth: 150; enabled: !backend.scienceBusy; currentIndex: { var types=p.types||[]; var first=types.indexOf("numeric"); return first>=0?first:0 } } }
+                                ColumnLayout { Layout.fillWidth: true; Txt { text: t("Variable B","Değişken B"); color: muted } ScienceCombo { id: statB; objectName: "scienceVariableB"; model: cols; Layout.fillWidth: true; Layout.preferredWidth: 150; enabled: !backend.scienceBusy; currentIndex: { var types=p.types||[]; var first=types.indexOf("numeric"); var second=types.indexOf("numeric",first+1); return second>=0?second:cols.length>1?1:0 } } }
+                                Action { objectName: "runScience"; text: backend.scienceBusy?t("Working…","Hesaplanıyor…"):t("Calculate","Hesapla"); primary: true; enabled: cols.length>0&&!backend.busy&&!backend.scienceBusy; onClicked: sciencePane.calculate() }
+                            }
+                            RowLayout { Layout.fillWidth: true
+                                Action { objectName: "copyScienceReport"; text: t("Copy scientific report","Bilimsel raporu kopyala"); enabled: !!sciencePane.d.column && !backend.scienceBusy; onClicked: sciencePane.copyReport() }
+                                Txt { Layout.fillWidth: true; wrapMode: Text.Wrap; text: sciencePane.feedback; color: accent }
+                            }
+                            Txt { visible: !!sciencePane.d.column; Layout.fillWidth: true; wrapMode: Text.Wrap; text: t("Results for: ","Hesaplanan: ")+(sciencePane.d.column||"")+" / "+(sciencePane.d.comparison||""); color: muted }
+                            Txt { visible: backend.scienceError!==""; text: backend.scienceError; color: hues[2]; Layout.fillWidth: true; wrapMode: Text.Wrap }
+                            ProgressBar { visible: backend.scienceBusy; indeterminate: true; Layout.fillWidth: true }
+                        }
+                    }
+                    GridLayout {
+                        Layout.fillWidth: true; columns: sciencePane.availableWidth>=1120?8:sciencePane.availableWidth>=750?4:2; columnSpacing: 6; rowSpacing: 6
+                        Repeater {
+                            model: [t("Overview","Genel bakış"),t("Descriptive","Betimsel"),t("Distributions","Dağılımlar"),t("Correlation","Korelasyon"),t("Outliers","Aykırı değer"),t("Quality","Veri kalitesi"),t("Smart Advisor","Akıllı Danışman"),t("Report","Rapor")]
+                            delegate: Action { required property string modelData; required property int index; Layout.fillWidth: true; text: modelData; primary: win.scienceTab===index; onClicked: win.scienceTab=index }
+                        }
+                    }
+                    Txt { visible: !sciencePane.d.column; Layout.fillWidth: true; wrapMode: Text.Wrap; text: backend.scienceBusy?t("Analyzing the full dataset…","Tüm veri seti analiz ediliyor…"):t("Choose variables and calculate to view results.","Sonuçları görmek için değişken seçip hesaplayın."); color: muted }
+                    ColumnLayout {
+                        Layout.fillWidth: true; visible: !!sciencePane.d.column
+                        GridLayout {
+                            Layout.fillWidth: true; visible: win.scienceTab===0 || win.scienceTab===1 || win.scienceTab===4 || win.scienceTab===5 || win.scienceTab===3
+                            columns: sciencePane.availableWidth>=660?4:2
+                            Repeater {
+                                model: win.scienceTab===0?[[t("Rows","Satır"),sciencePane.d.rows],[t("Numeric","Sayısal"),sciencePane.d.numericColumns],[t("Missing cells","Eksik hücre"),sciencePane.d.missing],[t("Duplicate rows","Tekrar satır"),sciencePane.d.duplicates]]:
+                                    win.scienceTab===1?[[t("Mean","Ortalama"),sciencePane.s.mean],[t("Median","Medyan"),sciencePane.s.median],[t("Std. dev.","Std. sapma"),sciencePane.s.std],[t("Finite n","Sonlu n"),sciencePane.s.finite]]:
+                                    win.scienceTab===4?[[t("IQR flags","IQR işareti"),sciencePane.s.iqr_outliers],[t("|Z| > 3","|Z| > 3"),sciencePane.s.z_outliers],[t("IQR","IQR"),sciencePane.s.iqr],[t("Finite n","Sonlu n"),sciencePane.s.finite]]:
+                                    win.scienceTab===3?[[ "Pearson r",(sciencePane.d.correlation||{}).pearson],["Spearman ρ",(sciencePane.d.correlation||{}).spearman],[t("Pairwise n","İkili n"),(sciencePane.d.correlation||{}).n],[t("Matrix variables","Matris değişkeni"),(sciencePane.d.matrixLabels||[]).length]]:
+                                    [[t("Missing","Eksik"),sciencePane.d.missing],[t("Duplicates","Tekrar"),sciencePane.d.duplicates],[t("Invalid A","Geçersiz A"),sciencePane.s.invalid],[t("Distinct A","Benzersiz A"),sciencePane.s.distinct]]
+                                delegate: Card {
+                                    required property var modelData; required property int index
+                                    Layout.fillWidth: true; Layout.preferredHeight: 88; border.color: hues[index]
+                                    ColumnLayout { anchors.fill: parent; anchors.margins: 10
+                                        Txt { text: modelData[0]; color: muted; Layout.fillWidth: true; elide: Text.ElideRight }
+                                        Txt { text: fmt(modelData[1]); color: hues[index]; font.bold: true; font.pixelSize: 23; Layout.fillWidth: true; elide: Text.ElideRight }
+                                    }
+                                }
+                            }
+                        }
+                        GridLayout {
+                            Layout.fillWidth: true; columns: sciencePane.availableWidth>=700?2:1; visible: [0,1,2].indexOf(win.scienceTab)>=0
+                            Plot { heading: t("Histogram","Histogram"); subtitle: t("Full-data bin counts","Tüm veriden aralık frekansları"); points: sciencePane.charts.hist || []; histEnd: (sciencePane.d.chartMeta||{}).hist_end || 0; histConstant: !!(sciencePane.d.chartMeta||{}).hist_constant; xLabel: sciencePane.d.column||""; yLabel: t("Count","Adet") }
+                            Plot { heading: t("Five-number summary","Beş sayı özeti"); subtitle: t("Min / Q1 / median / Q3 / max","Min / Q1 / medyan / Q3 / maks"); kind: "box"; points: sciencePane.charts.box || [] }
+                            Plot { visible: win.scienceTab===2; heading: t("Kernel density estimate","Çekirdek yoğunluk tahmini"); subtitle: t("Gaussian kernel · Silverman normal-reference bandwidth","Gauss çekirdeği · Silverman normal referans bant genişliği"); kind: "line"; points: sciencePane.charts.kde || []; xLabel: sciencePane.d.column||""; yLabel: t("Density","Yoğunluk") }
+                            Plot { visible: win.scienceTab===2; heading: "ECDF"; subtitle: t("Empirical cumulative probability • max 500 points","Ampirik birikimli olasılık • en çok 500 nokta"); kind: "ecdf"; yLabel: t("Probability","Olasılık"); points: sciencePane.charts.ecdf || []; xLabel: sciencePane.d.column||"" }
+                            Plot { visible: win.scienceTab===2; heading: "Normal Q–Q"; subtitle: t("Theoretical vs observed quantiles • max 500 points","Teorik ve gözlenen çeyrekler • en çok 500 nokta"); kind: "qq"; reference: (sciencePane.d.chartMeta||{}).qq_reference||[]; yLabel: sciencePane.d.column||""; points: sciencePane.charts.qq || []; xLabel: t("Normal quantile","Normal kantil") }
+                            Plot { visible: win.scienceTab===2 || !sciencePane.s.finite; heading: t("Top 12 observed values","En sık 12 gözlenen değer"); kind: "category"; points: sciencePane.charts.categories||[]; yLabel: t("Count","Adet") }
+                        }
+                        Card {
+                            Layout.fillWidth: true; visible: win.scienceTab===1
+                            implicitHeight: statGrid.implicitHeight+24
+                            GridLayout { id: statGrid; anchors.fill: parent; anchors.margins: 12; columns: sciencePane.availableWidth>650?4:2
+                                Repeater { model: [["n",sciencePane.s.finite],[t("Missing","Eksik"),sciencePane.s.missing],[t("Invalid","Geçersiz"),sciencePane.s.invalid],["Min",sciencePane.s.minimum],["Max",sciencePane.s.maximum],["Q1",sciencePane.s.q1],["Q3",sciencePane.s.q3],["IQR",sciencePane.s.iqr],[t("Variance (n−1)","Varyans (n−1)"),sciencePane.s.variance],[t("Skewness","Çarpıklık"),sciencePane.s.skewness],[t("Excess kurtosis","Fazlalık basıklığı"),sciencePane.s.excess_kurtosis],[t("Modes (max 20)","Mod (en çok 20)"),sciencePane.s.modes]]
+                                    delegate: ColumnLayout { required property var modelData; Layout.fillWidth: true; Layout.preferredWidth: 120
+                                        Txt { text: modelData[0]; color: muted; Layout.fillWidth: true; wrapMode: Text.Wrap }
+                                        Txt { text: fmt(modelData[1]); font.bold: true; Layout.fillWidth: true; wrapMode: Text.Wrap }
+                                    }
+                                }
+                            }
+                        }
+                        GridLayout {
+                            Layout.fillWidth: true; columns: sciencePane.availableWidth>=700?2:1; visible: win.scienceTab===3
+                            Plot { heading: t("Scatter plot","Saçılım grafiği"); kind: "scatter"; reference: (sciencePane.d.chartMeta||{}).ols_reference||[]; subtitle: t("Paired finite observations • max 500 points","İkili sonlu gözlemler • en çok 500 nokta"); points: sciencePane.charts.scatter||[]; xLabel: sciencePane.d.column||""; yLabel: sciencePane.d.comparison||"" }
+                            Plot { heading: t("Pearson heatmap","Pearson ısı haritası"); kind: "heat"; subtitle: t("Up to 6 numeric variables: ","En çok 6 sayısal değişken: ")+(sciencePane.d.matrixLabels||[]).join(" · "); points: sciencePane.d.matrix||[]; labels: sciencePane.d.matrixLabels||[] }
+                        }
+                        Plot { visible: win.scienceTab===4; heading: t("IQR outlier screening","IQR aykırı değer taraması"); subtitle: t("Sorted observations • amber = IQR flag • max 500 points","Sıralı gözlemler • turuncu = IQR işareti • en çok 500 nokta"); kind: "outlier"; limits: (sciencePane.d.chartMeta||{}).iqr_limits||[]; yLabel: sciencePane.d.column||""; points: sciencePane.charts.outliers||[]; xLabel: t("Sorted observation index","Sıralı gözlem indeksi") }
+                        Plot { visible: win.scienceTab===4; heading: t("Five-number summary","Beş sayı özeti"); subtitle: "Min / Q1 / Med / Q3 / Max"; kind: "box"; points: sciencePane.charts.box||[] }
+                        ColumnLayout {
+                            Layout.fillWidth: true; visible: win.scienceTab===5 || win.scienceTab===6
+
+                            Card {
+                                visible: win.scienceTab===5; Layout.fillWidth: true; implicitHeight: Math.min(360,60+(sciencePane.d.quality||[]).length*38)
+                                ColumnLayout { anchors.fill: parent; anchors.margins: 12
+                                    Txt { text: t("Missing / non-finite per column","Sütun bazında eksik / sonlu olmayan"); font.bold: true }
+                                    ListView { Layout.fillWidth: true; Layout.fillHeight: true; clip: true; model: sciencePane.d.quality||[]; ScrollBar.vertical: SlimBar {}
+                                        delegate: RowLayout { required property var modelData; width: ListView.view.width-10; height: 34
+                                            Txt { Layout.preferredWidth: 110; elide: Text.ElideRight; text: modelData[0] }
+                                            Rectangle { Layout.fillWidth: true; height: 8; radius: 4; color: edge
+                                                Rectangle { width: parent.width*(modelData[1]+modelData[2])/Math.max(1,sciencePane.d.rows); height: 8; radius: 4; color: hues[2] }
+                                            }
+                                            Txt { text: modelData[1]+" / "+modelData[2]; color: muted }
+                                        }
+                                    }
+                                }
+                            }
+                            Repeater {
+                                model: win.scienceTab===6?sciencePane.d.advice||[]:[]
+                                delegate: Card { required property var modelData; Layout.fillWidth: true; implicitHeight: adviceContent.implicitHeight+28; border.color: hues[2]
+                                    ColumnLayout { id: adviceContent; anchors.fill: parent; anchors.margins: 14
+                                        Txt { text: modelData[win.turkish?1:0]; color: hues[2]; font.bold: true; Layout.fillWidth: true; wrapMode: Text.Wrap }
+                                        Txt { text: modelData[win.turkish?3:2]; Layout.fillWidth: true; wrapMode: Text.Wrap }
+                                    }
+                                }
+                            }
+                            Plot { heading: t("Quality indicators","Kalite göstergeleri"); subtitle: t("Counts (different units: cells / rows / selected column flags)","Adet (farklı birimler: hücre / satır / seçili sütun işareti)"); kind: "category"; points: [[t("Missing","Eksik"),sciencePane.d.missing||0],[t("Duplicates","Tekrar"),sciencePane.d.duplicates||0],[t("Invalid A","Geçersiz A"),sciencePane.s.invalid||0],[t("IQR","IQR"),sciencePane.s.iqr_outliers||0]] }
+                        }
+                        ColumnLayout {
+                            Layout.fillWidth: true; visible: win.scienceTab===7
+                            Plot { heading: t("Report summary","Rapor özeti"); subtitle: t("Full-data counts","Tam veri sayımları"); kind: "category"; points: [[t("Finite A","Sonlu A"),sciencePane.s.finite||0],[t("Missing A","Eksik A"),sciencePane.s.missing||0],[t("Invalid A","Geçersiz A"),sciencePane.s.invalid||0]] }
+                            Card { Layout.fillWidth: true; implicitHeight: reportBody.implicitHeight+24
+                                ColumnLayout { id: reportBody; anchors.fill: parent; anchors.margins: 12
+                                    Action { text: t("Copy full report","Tam raporu kopyala"); primary: true; onClicked: sciencePane.copyReport() }
+                                    Txt { text: sciencePane.feedback; color: accent; Layout.fillWidth: true; wrapMode: Text.Wrap }
+                                    TextEdit { objectName: "scienceReportText"; Layout.fillWidth: true; readOnly: true; selectByMouse: true; wrapMode: TextEdit.Wrap; color: win.ink; font.pixelSize: 13
+                                        text: { var revision=backend.science; return backend.reportText(win.turkish) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Card {
+                Layout.fillHeight: true; Layout.preferredWidth: 250; visible: win.width >= 1150 && !win.sciencePage
+                ColumnLayout { anchors.fill: parent; anchors.margins: 15; spacing: 15
+                    Txt { text: t("✦  Smart Advisor","✦  Akıllı Danışman"); font.bold: true; font.pixelSize: 19; color: accent }
+                    Action { text: t("Open scientific advisor","Bilimsel danışmanı aç"); enabled: cols.length>0; Layout.fillWidth: true; onClicked: win.openScience(6) }
+                    Repeater {
+                        model: cols.length ? [[t("Missing cells","Eksik hücre"),String(missingCount),2],[t("Duplicate rows","Tekrar eden satır"),String(p.duplicates),3],[t("No automatic deletion applied","Otomatik silme uygulanmadı"),"",0]] : [[t("Import a dataset to begin","Başlamak için veri yükleyin"),"",0]]
+                        delegate: Card { required property var modelData; Layout.fillWidth: true; Layout.preferredHeight: 62; border.color: hues[modelData[2]]
+                            RowLayout { anchors.fill: parent; anchors.margins: 9
+                                Image { smooth: true; mipmap: true; sourceSize.width: Math.ceil(width * 2); sourceSize.height: Math.ceil(height * 2); Layout.preferredWidth: 25; Layout.preferredHeight: 25; source: "icons/metric"+modelData[2]+(dark?"d":"l")+".svg" }
+                                Txt { Layout.fillWidth: true; wrapMode: Text.Wrap; text: modelData[0]+(modelData[1]!==""?": "+modelData[1]:""); font.pixelSize: 13 }
+                            }
+                        }
+                    }
+                    Card { visible: cols.length>0; Layout.fillWidth: true; Layout.preferredHeight: 195; border.color: hues[0]
+                        ColumnLayout { anchors.fill: parent; anchors.margins: 10; spacing: 8
+                            Txt { text: t("Dataset information","Veri seti bilgisi"); font.bold: true; font.pixelSize: 15 }
+                            Txt { Layout.fillWidth: true; elide: Text.ElideMiddle; text: backend.filename }
+                            Txt { text: t("Size: ","Boyut: ")+(p.bytes||0)+" B"; color: muted }
+                            Txt { text: t("Encoding: ","Kodlama: ")+(p.encoding||""); color: muted }
+                            Txt { text: "SHA-256 · "+(p.sha256||"").slice(0,16)+"…"; font.pixelSize: 12; color: muted }
+                            Action { text: t("Copy fingerprint","Parmak izini kopyala"); onClicked: backend.copyFingerprint() }
+                        }
+                    }
+                    Item { Layout.fillHeight: true }
+                    Txt { text: "HF11-C3 · AURORA"; color: muted; font.pixelSize: 12 }
+                }
+            }
+        }
+        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 30; color: panel; Txt { anchors.verticalCenter: parent.verticalCenter; x: 14; text: "●  X-Trust PREMIUM  /  HF11-C3  /  CPU "+(telemetry.cpu===undefined?"—":telemetry.cpu+"%")+"   RAM "+(telemetry.ram===undefined?"—":telemetry.ram+"%")+"   APP "+(telemetry.app===undefined?"—":telemetry.app+" MiB"); color: muted; font.pixelSize: 12 } }
+    }
+}

@@ -1,0 +1,1 @@
+HF05 partial QML design candidate. HF04-R01 syntax fixes integrated. Custom scrollbars, adaptive card heights, KPI refinements, empty states and fingerprint copy. Windows runtime gate pending. No EXE or remote sync acceptance.

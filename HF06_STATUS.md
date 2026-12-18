@@ -1,0 +1,3 @@
+HF06 partial candidate, based on HF05 SHA-256 ac77c60e7669ca458d5872dd65828a6fd1959278cbdb2cad15378dd05c9c4c5a.
+Implemented: gradient surfaces, expanded navigation inventory (inactive modules remain placeholders), cell completeness ring, duplicate ratio, preview search, lexical sort and pagination, missing cell highlighting.
+11 targeted tests passed; architecture audit passed. Qt runtime not available in build environment; Windows smoke required. No visual acceptance, no EXE acceptance, no sync. SVG logo, full localization, CPU/RAM, decorative waves, dataset metadata and complete responsive validation remain open. Preview controls apply only to bounded preview, not entire dataset.

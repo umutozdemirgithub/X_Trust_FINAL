@@ -41,3 +41,6 @@ credentials/
 # Local/temporary evidence
 .evidence/
 .validation/
+
+wheelhouse/
+*candidate*.lock

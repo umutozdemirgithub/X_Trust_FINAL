@@ -1,0 +1,1 @@
+HF09 targeted visual candidate: dedicated visible static Aurora banner, explicit bilingual ON/OFF control, brighter dark KPI accents. HF08 preview limitations unchanged. 11 targeted Python tests and architecture audit passed. Qt runtime and Windows visual acceptance pending. No EXE or remote sync.

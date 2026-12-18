@@ -1,0 +1,275 @@
+"""Experimental Qt Quick presentation; existing Widgets entry remains available."""
+import sys
+import re
+import psutil
+from pathlib import Path
+from PySide6.QtCore import QObject, Property, Signal, Slot, QUrl, QTimer, QThread
+from PySide6.QtWidgets import QApplication, QFileDialog
+from PySide6.QtQml import QQmlApplicationEngine
+from xtrust.ui.data_hub import ProfileThread
+from xtrust.ui.chart_export import write_chart_png
+
+
+from xtrust.application.explorer import Explorer
+from xtrust.application.scientific import report
+
+
+from xtrust.application.dashboard import dashboard, report_text
+
+
+class ScienceThread(QThread):
+    ready = Signal(object)
+    failed = Signal(str)
+
+    def __init__(self, explorer, profile, a, b, parent):
+        super().__init__(parent)
+        self.args = (explorer, profile, a, b)
+
+    def run(self):
+        try:
+            self.ready.emit(dashboard(*self.args))
+        except (ValueError, ArithmeticError, TypeError) as exc:
+            self.failed.emit(str(exc))
+
+
+class Bridge(QObject):
+    changed = Signal()
+    telemetryChanged = Signal()
+    scienceChanged = Signal()
+
+    def __init__(self):
+        super().__init__()
+        self.worker = None
+        self.science_worker = None
+        self.science_data = {}
+        self.science_error = ""
+        self.data = {}
+        self.explorer = None
+        self.message = ''
+        self.percent = 0
+        self.running = False
+        self.name = ''
+        self.metrics = {}
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.sample)
+        psutil.cpu_percent(None)
+        self.timer.start(1000)
+
+    @Slot()
+    def sample(self):
+        try:
+            self.metrics = dict(cpu=psutil.cpu_percent(None), ram=psutil.virtual_memory().percent, app=round(psutil.Process().memory_info().rss / 1048576, 1))
+        except (OSError, psutil.Error):
+            self.metrics = {}
+        self.telemetryChanged.emit()
+
+    @Property('QVariantMap', notify=telemetryChanged)
+    def telemetry(self):
+        return self.metrics
+
+    @Slot(str)
+    def copyText(self, text):
+        QApplication.clipboard().setText(text)
+
+    @Slot(str, str, bool, result=str)
+    def saveChartPng(self, data_url, heading, turkish):
+        name = re.sub(r"[^\w.-]+", "_", heading).strip("_") or "chart"
+        dialog = QFileDialog(None, "Grafiği kaydet" if turkish else "Save chart")
+        dialog.setAcceptMode(QFileDialog.AcceptMode.AcceptSave)
+        dialog.setNameFilter("PNG (*.png)")
+        dialog.setDefaultSuffix("png")
+        dialog.selectFile(name + ".png")
+        if not dialog.exec():
+            return ""
+        path = Path(dialog.selectedFiles()[0])
+        try:
+            write_chart_png(path, data_url)
+        except (ValueError, OSError):
+            return "Kaydedilemedi; yeni bir dosya adı seçin." if turkish else "Could not save; choose a new filename."
+        return "PNG kaydedildi." if turkish else "PNG saved."
+
+    @Property(str, notify=changed)
+    def filename(self):
+        return self.name
+
+    @Property('QVariantMap', notify=changed)
+    def profile(self):
+        return self.data
+
+    @Property(str, notify=changed)
+    def status(self):
+        return self.message
+
+    @Property(int, notify=changed)
+    def progress(self):
+        return self.percent
+
+    @Property(bool, notify=changed)
+    def busy(self):
+        return self.running
+
+    @Slot()
+    def choose(self):
+        path, _ = QFileDialog.getOpenFileName(None, 'CSV / TSV', '', 'Data (*.csv *.tsv)')
+        if path:
+            self.load(QUrl.fromLocalFile(path))
+
+    @Slot(QUrl)
+    def load(self, url):
+        if self.running or self.science_worker or not url.isLocalFile():
+            return
+        self.data = {}
+        self.science_data = {}
+        self.science_error = ""
+        self.scienceChanged.emit()
+        self.explorer = None
+        self.name = Path(url.toLocalFile()).name
+        self.percent = 0
+        self.message = ''
+        self.running = True
+        self.worker = ProfileThread(url.toLocalFile(), self)
+        self.worker.retain_records = True
+        self.worker.result.connect(self.result)
+        self.worker.failed.connect(self.failure)
+        self.worker.progress.connect(self.update_progress)
+        self.worker.finished.connect(self.finished)
+        self.changed.emit()
+        self.worker.start()
+
+    @Slot(object)
+    def result(self, data):
+        self.explorer = Explorer(data.pop("records"), data["types"])
+        self.data = data
+        self.changed.emit()
+
+    @Slot(str)
+    def failure(self, message):
+        self.message = message
+        self.changed.emit()
+
+    @Slot(int)
+    def update_progress(self, value):
+        self.percent = value
+        self.changed.emit()
+
+    @Slot()
+    def finished(self):
+        self.running = False
+        self.worker.deleteLater()
+        self.worker = None
+        self.changed.emit()
+
+    @Slot(str, int, int, bool, int, str, int, int, int, bool, result='QVariantMap')
+    def explore(self, query, quality, column, ascending, field, term, page, size, secondary, secondary_ascending):
+        if self.explorer is None:
+            return {'total': 0, 'rows': []}
+        rows = self.explorer.select(query, quality, column, ascending, field, term, secondary, secondary_ascending)
+        return {'total': len(rows), 'rows': [list(r) for r in rows[page*size:(page+1)*size]], 'duplicates': [self.explorer.counts[r] > 1 for r in rows[page*size:(page+1)*size]]}
+
+    @Slot(str, int, int, bool, int, str, int, bool)
+    def exportCsv(self, query, quality, column, ascending, field, term, secondary, secondary_ascending):
+        if self.explorer is None:
+            return
+        path, _ = QFileDialog.getSaveFileName(None, 'Export CSV', '', 'CSV (*.csv)')
+        if not path:
+            return
+        try:
+            # Exclusive creation prevents overwriting the source or any existing file.
+            with open(path, 'x', encoding='utf-8-sig', newline='') as stream:
+                stream.write(self.explorer.csv_text(self.data['columns'], self.explorer.select(query, quality, column, ascending, field, term, secondary, secondary_ascending)))
+        except OSError as exc:
+            self.message = str(exc)
+            self.changed.emit()
+
+    @Property('QVariantMap', notify=scienceChanged)
+    def science(self):
+        return self.science_data
+
+    @Property(bool, notify=scienceChanged)
+    def scienceBusy(self):
+        return self.science_worker is not None
+
+    @Property(str, notify=scienceChanged)
+    def scienceError(self):
+        return self.science_error
+
+    @Slot(int, int)
+    def analyze(self, a, b):
+        if self.explorer is None or self.running or self.science_worker:
+            return
+        self.science_data = {}
+        self.science_error = ""
+        self.science_worker = ScienceThread(self.explorer, self.data, a, b, self)
+        self.science_worker.ready.connect(self.science_result)
+        self.science_worker.failed.connect(self.science_failure)
+        self.science_worker.finished.connect(self.science_finished)
+        self.scienceChanged.emit()
+        self.science_worker.start()
+
+    @Slot(object)
+    def science_result(self, data):
+        self.science_data = data
+        self.scienceChanged.emit()
+
+    @Slot(str)
+    def science_failure(self, error):
+        self.science_error = error
+        self.scienceChanged.emit()
+
+    @Slot()
+    def science_finished(self):
+        self.science_worker.deleteLater()
+        self.science_worker = None
+        self.scienceChanged.emit()
+
+    @Slot(bool, result=str)
+    def reportText(self, turkish):
+        return report_text(self.science_data, turkish) if self.science_data else ""
+
+    @Slot(bool, result=bool)
+    def copyScientificReport(self, turkish):
+        text = self.reportText(turkish)
+        if not text:
+            return False
+        QApplication.clipboard().setText(text)
+        return QApplication.clipboard().text() == text
+
+    @Slot(int, int, result=str)
+    def scientificReport(self, a, b):
+        if self.explorer is None:
+            return "No dataset"
+        try:
+            return report(self.explorer, self.data['columns'], a, b)
+        except (ValueError, ArithmeticError) as exc:
+            return "Analysis unavailable: " + str(exc)
+
+    @Slot()
+    def copyFingerprint(self):
+        QApplication.clipboard().setText(self.data.get("sha256", ""))
+
+    @Slot()
+    def cancel(self):
+        if self.worker:
+            self.worker.requestInterruption()
+
+
+def main():
+    app = QApplication(sys.argv)
+    bridge = Bridge()
+    engine = QQmlApplicationEngine()
+    engine.rootContext().setContextProperty('backend', bridge)
+    engine.load(str(Path(__file__).with_name('Studio.qml')))
+    if not engine.rootObjects():
+        return 1
+    result = app.exec()
+    if bridge.worker:
+        bridge.worker.requestInterruption()
+        bridge.worker.wait()
+    if bridge.science_worker:
+        bridge.science_worker.wait()
+    del engine
+    return result
+
+
+if __name__ == '__main__':
+    sys.exit(main())

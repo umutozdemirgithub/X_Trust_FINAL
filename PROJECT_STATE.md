@@ -1,13 +1,11 @@
 # PROJECT STATE — X-Trust FINAL
-
-- Date: 2026-12-18
-- S000 v1.1: FROZEN, archived and hash verified.
-- S001A: ACCEPTED (native foundation automated scope only).
-- Accepted source commit: cc40e5c3128ec8f1878fb9336016eee19cae0bc7
-- Accepted source tree: ffc509652b4026dba8b2432561c1a3211f6794e4
-- Windows acceptance: 103 passed, 2 skipped; five stages PASS.
-- Recovery: see checkpoint.json for immutable Drive artifacts and hashes.
-- Next phase: S001B — CSV, EDA, leakage-safe preprocessing, regression, comparison, PFI and PDF.
-- Product release: NO-GO. Quality score not measured. Physical second-PC test and visual review remain pending.
-
-Never force-push or overwrite accepted source. This metadata commit is not the tested source commit. Restore the exact accepted source SHA in checkpoint.json.
+Recorded 2026-12-18.
+- S000 specification v1.1: owner approved as baseline.
+- Current work: S001B-01 Data Hub, HF11-C3 Scientific Dashboard candidate.
+- Owner physically accepted HF10 Aurora and HF11-A/B dataset explorer; HF11-C1 partial acceptance only (advisor/report not confirmed and modal design rejected). HF11-C2 passed all 15 physical checks; both themes 8/10, chart quality improvement required.
+- HF11-C3: targeted Python tests and Qt Linux offscreen smoke passed; Windows physical acceptance pending. See HF11_C3_STATUS.md and HF11_C3_ACCEPTANCE_TR.md.
+- Candidate is not frozen or released. Repository commit and Drive archive of this candidate have not been confirmed.
+- Target repository: umutozdemirgithub/X_Trust_FINAL.
+- Target Drive folder: 1iAwE7UXhqkZ57tj1UQmy0ECnfcTAnqhR.
+- Next: Windows test, owner acceptance, then immutable checkpoint + GitHub/Drive sync with hashes and evidence.
+- Never overwrite an accepted checkpoint or commit secrets, datasets, virtual environments or machine-local configuration.

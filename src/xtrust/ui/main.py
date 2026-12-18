@@ -1,6 +1,7 @@
 import sys
 from pathlib import Path
 from xtrust.ui.task_panel import TaskPanel
+from xtrust.ui.data_hub import DataHub
 from xtrust.application.runtime import packaged_helper
 from PySide6.QtWidgets import (
     QApplication,
@@ -20,8 +21,12 @@ from xtrust.ui.presentation import MODULES, tr, theme
 
 class MainWindow(QMainWindow):
     tasks: TaskPanel
+    hub: DataHub
 
     def closeEvent(self, event):
+        if self.hub.worker and self.hub.worker.isRunning():
+            event.ignore()
+            return
         if self.tasks.request_close():
             event.accept()
         else:
@@ -37,19 +42,28 @@ def main() -> int:
         return 0
     app = QApplication(sys.argv)
     window = MainWindow()
-    window.setWindowTitle("X-Trust — S001A Foundation")
-    window.resize(1100, 700)
+    window.setWindowTitle("X-Trust — S001B-01 Data Hub")
+    window.resize(1280, 800)
     root = QWidget()
     layout = QHBoxLayout(root)
     sidebar = QListWidget()
     sidebar.setMinimumWidth(230)
     sidebar.setMaximumWidth(290)
-    layout.addWidget(sidebar)
+    rail = QVBoxLayout()
+    brand = QLabel("X-TRUST")
+    brand.setObjectName("brand")
+    rail.addWidget(brand)
+    edition = QLabel("PREMIUM / RESEARCH STUDIO")
+    edition.setObjectName("muted")
+    rail.addWidget(edition)
+    rail.addWidget(sidebar, 1)
+    layout.addLayout(rail)
     panel = QVBoxLayout()
     toolbar = QHBoxLayout()
     nav = QPushButton()
     nav.clicked.connect(lambda: sidebar.setVisible(not sidebar.isVisible()))
     toolbar.addWidget(nav)
+    toolbar.addStretch()
     mode = QComboBox()
     toolbar.addWidget(mode)
     language = QComboBox()
@@ -72,17 +86,34 @@ def main() -> int:
     )
     window.tasks = TaskPanel(command, Path.home() / ".xtrust" / "logs")
     panel.addWidget(window.tasks)
-    panel.addStretch()
+    window.tasks.hide()
+    window.hub = DataHub()
+    panel.addWidget(window.hub, 1)
+
     layout.addLayout(panel, 1)
     advisor = QFrame()
     advisor.setObjectName("surface")
-    advisor.setMaximumWidth(250)
+    advisor.setMinimumWidth(190)
+    advisor.setMaximumWidth(240)
     advisor_layout = QVBoxLayout(advisor)
     advisor_title = QLabel()
     advice = QLabel()
     advice.setWordWrap(True)
     advisor_layout.addWidget(advisor_title)
+    advisor_title.setObjectName("section")
     advisor_layout.addWidget(advice)
+    insights = QLabel()
+    insights.setWordWrap(True)
+    advisor_layout.addWidget(insights)
+    def update_insights(data):
+        if data is None:
+            insights.clear()
+            return
+        turkish = language.currentIndex() == 1
+        missing = sum(data['missing'])
+        duplicates = data['duplicates']
+        insights.setText((f"Eksik hücre: {missing}\n\nTekrar: {duplicates}\n\nOtomatik silme uygulanmadı." if turkish else f"Missing cells: {missing}\n\nDuplicate rows: {duplicates}\n\nNo automatic deletion applied."))
+    window.hub.profile_changed.connect(update_insights)
     advisor_layout.addStretch()
     layout.addWidget(advisor)
 
@@ -97,6 +128,7 @@ def main() -> int:
         mode.addItems([tr(key, lang) for key in ("guided", "auto", "expert")])
         mode.setCurrentIndex(selected_mode)
         window.tasks.set_language(lang)
+        window.hub.set_language(lang)
         for widget, key in (
             (status, "pending"),
             (advisor_title, "advisor"),
@@ -109,12 +141,18 @@ def main() -> int:
             widget.setText(tr(key, lang))
 
     sidebar.currentTextChanged.connect(title.setText)
+    def navigate(i):
+        window.hub.setVisible(i == 0)
+        window.tasks.setVisible(i == 14)
+        status.setVisible(i != 0)
+    sidebar.currentRowChanged.connect(navigate)
     language.currentIndexChanged.connect(refresh_language)
     refresh_language()
     app.setStyleSheet(theme(True))
     toggle.clicked.connect(
         lambda: app.setStyleSheet(theme(app.styleSheet() != theme(True)))
     )
+    window.statusBar().showMessage("X-Trust PREMIUM | Local workspace | S001B-01 HF03")
     window.setCentralWidget(root)
     window.show()
     if "--smoke-test" in sys.argv:

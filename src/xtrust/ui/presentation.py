@@ -21,8 +21,8 @@ MODULES = (
 )
 TEXT = {
     "pending": (
-        "NOT IMPLEMENTED — scientific modules are unavailable in S001A.",
-        "GELİŞTİRİLMEDİ — bilimsel modüller S001A aşamasında kullanılamaz.",
+        "Data Hub preview candidate; other scientific modules are unavailable.",
+        "Veri Merkezi önizleme adayı; diğer bilimsel modüller kullanılamaz.",
     ),
     "advisor": ("Smart Advisor", "Akıllı Danışman"),
     "advice": (
@@ -56,6 +56,16 @@ def theme(dark: bool) -> str:
     QLabel#heading {{font-size:24px;font-weight:600;}} QLabel#muted {{color:{secondary};}}
     QListWidget::item {{padding:9px;}} QListWidget::item:selected {{background:{elevated};color:{accent};}}
     QPushButton:hover,QPushButton:focus,QComboBox:focus {{border:1px solid {accent};}}
+    QLabel#brand {{font-size:27px;font-weight:700;color:{accent};padding:10px;}}
+    QLabel#metric {{font-size:30px;font-weight:700;color:{accent};}}
+    QLabel#section {{font-size:17px;font-weight:600;}}
+    QPushButton#primary {{background:{accent};color:{bg};font-weight:700;padding:10px 22px;}}
+    QTableWidget {{background:{panel};alternate-background-color:{elevated};gridline-color:{elevated};border:1px solid {elevated};border-radius:6px;}}
+    QHeaderView::section {{background:{elevated};color:{fg};padding:8px;border:0;}}
+    QTabBar::tab {{background:{panel};padding:10px 18px;color:{secondary};}}
+    QTabBar::tab:selected {{color:{accent};border-bottom:2px solid {accent};}}
+    QTabWidget::pane {{border:1px solid {elevated};}}
+    QStatusBar {{background:{panel};color:{secondary};}}
     QPushButton:disabled {{color:{secondary};}} QProgressBar {{border:1px solid {elevated};border-radius:5px;text-align:center;}}
     QProgressBar::chunk {{background:{accent};}}"""
 
