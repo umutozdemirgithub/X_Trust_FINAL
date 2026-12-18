@@ -1,11 +1,9 @@
 # PROJECT STATE — X-Trust FINAL
 Recorded 2026-12-18.
-- S000 specification v1.1: owner-approved baseline.
-- Last accepted checkpoint: S001B-01 HF11-C3, 15/15 physical PASS (owner report), dark/light/chart 8/10.
-- Exact accepted source commit: 0141729aff370cf0a5601a9e4c56c4b18d732b39.
-- Checkpoint metadata head: 73cafa71fd274bfbe3c41ff0f51231d22ee5c292; branch phase/s001b-01-hf11-c3.
-- Accepted source Drive ID: 1CcIcRejsY5aEV_uj_mJ0SvrVP60n5v0-, verified SHA-256 f81f7ad49d980e7fdef8557507ea5fd9075564e67d0888af2213896ac28cab2a.
-- Current candidate: S001B-02-A Intelligent Preprocessing Foundation. 37 targeted tests + four Qt Linux offscreen runtime gates + architecture passed. Windows physical acceptance pending.
-- Candidate not frozen or published to GitHub/Drive. See S001B_02_A_STATUS.md and S001B_02_A_ACCEPTANCE_TR.md.
-- Repository: umutozdemirgithub/X_Trust_FINAL. Drive folder: 1iAwE7UXhqkZ57tj1UQmy0ECnfcTAnqhR.
-- Next: Windows testing, owner acceptance, immutable checkpoint with verified GitHub/Drive sync. Do not overwrite accepted checkpoint.
+- S000 baseline v1.1 remains unchanged.
+- S001B-02-A Intelligent Preprocessing Foundation: owner-reported Windows 21/21 PASS, dark/light/preprocessing UI 8/10. Functionally accepted and frozen; full release not approved.
+- Exact source commit: 4e5df55b4e7906934c13c36d01cc83c5a1a83175; source tree c298393b1962ad13ef80f27971ccaa6db7f86ca6.
+- Source ZIP Drive ID: 1_ECQSnjSp9gMBVlsoIZq65NGo8F0nZl3; SHA-256 a1ea3f346c47cb94d2316849dffd88cc22ce4e106c69498e952b35a834d03134 verified.
+- Parent accepted checkpoint HF11-C3 unchanged at 73cafa71fd274bfbe3c41ff0f51231d22ee5c292.
+- Next: S001B-02-B Advanced Intelligent Preprocessing. See checkpoint.json for limits and recovery.
+- Metadata-only commit differs from exact source ZIP; download ZIP or checkout exact accepted source commit.
