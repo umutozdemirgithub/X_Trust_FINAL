@@ -1,3 +1,7 @@
+# X-Trust FINAL — S001B-03-C candidate
+
+Latest: PROJECT_STATE.md, S001B_03_C_STATUS.md, S001B_03_C_ACCEPTANCE_TR.md. Windows Python 3.11 x64: INSTALL.bat, TEST_S001B_03_C.bat, START_QML.bat. Older notes below are historical.
+
 # X-Trust FINAL — S001B-02-C candidate
 
 Latest: PROJECT_STATE.md, S001B_02_C_STATUS.md, S001B_02_C_ACCEPTANCE_TR.md. Windows: INSTALL.bat, TEST_S001B_02_C.bat, START_QML.bat. Earlier notes below are historical.

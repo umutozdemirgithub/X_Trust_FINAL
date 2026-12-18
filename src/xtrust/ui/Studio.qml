@@ -6,7 +6,7 @@ ApplicationWindow {
     id: win
     visible: true
     width: 1440; height: 900; minimumWidth: 760; minimumHeight: 650
-    title: "X-Trust | Research Studio — S001B-03-B"
+    title: "X-Trust | Research Studio — S001B-03-C"
     property bool dark: true
     property bool turkish: false
     property bool compact: false
@@ -315,7 +315,7 @@ ApplicationWindow {
                             }else if(plot.reference.length===2){
                                 dash(sx(plot.reference[0][0]),sy(plot.reference[0][1]),sx(plot.reference[1][0]),sy(plot.reference[1][1]),plot.violet)
                                 legend(plot.kind==="identity"?"y = x":plot.kind==="qq"?t("Quartile reference","Çeyrek referansı"):t("OLS fit","OLS uyumu"),plot.violet,left+5,10)
-                            }else if(isLine)legend(isProbability?plot.yLabel:isEcdf?t("Cumulative probability","Birikimli olasılık"):t("Density","Yoğunluk"),plot.teal,left+5,10)
+                            }else if(isLine)legend(isProbability?plot.yLabel:isEcdf?t("Cumulative probability","Birikimli olasılık"):(plot.yLabel||t("Value","Değer")),plot.teal,left+5,10)
                             if(isLine){
                                 function path(){
                                     c.moveTo(sx(p[0][0]),isEcdf?sy(0):sy(p[0][1]))
@@ -1158,6 +1158,11 @@ ApplicationWindow {
                         if(f.kind==="choice"){if(f.choices.indexOf(v)<0)return false}
                         else if(String(v).trim()===""||!isFinite(Number(v))||Number(v)<f.minimum||Number(v)>f.maximum||(f.kind==="integer"&&Math.floor(Number(v))!==Number(v)))return false
                     }
+                    if(modelKey==="lgbm"){
+                        var depth=4, leaves=15
+                        for(var j=0;j<fields.length;j++){if(fields[j].key==="max_depth")depth=Number(valueFor(fields[j]));if(fields[j].key==="num_leaves")leaves=Number(valueFor(fields[j]))}
+                        if(leaves>Math.pow(2,depth))return false
+                    }
                     return modelKey!==""
                 }
                 function run(){
@@ -1255,9 +1260,11 @@ ApplicationWindow {
                                 }
                             }
                             Txt{visible:!modelPane.validParameters();text:t("Check parameter ranges and integer values.","Parametre aralıklarını ve tam sayı değerlerini kontrol edin.");color:hues[2];Layout.fillWidth:true;wrapMode:Text.Wrap}
+                            Txt{visible:modelPane.modelKey==="lgbm";text:t("Leaves ≤ 2^max depth","Yaprak sayısı ≤ 2^maksimum derinlik");Layout.fillWidth:true;color:muted}
                             Txt{visible:modelPane.modelKey==="svm";text:t("SVM uses decision scores, not calibrated probabilities. Log Loss/Brier N/A.","SVM karar skoru kullanır; kalibre olasılık üretmez. Log Loss/Brier N/A.");Layout.fillWidth:true;wrapMode:Text.Wrap;color:muted}
+                            Txt{visible:["xgb","lgbm","cat"].indexOf(modelPane.modelKey)>=0;text:t("CPU boosting · one thread · train-only objective history · no early stopping","CPU boosting · tek iş parçacığı · yalnız eğitim kaybı · erken durdurma yok");color:accent;Layout.fillWidth:true;wrapMode:Text.Wrap}
                             CheckBox{id:testConfirm;objectName:"modelTestConfirm";visible:validationMode.currentIndex===5;text:t("Final evaluation only – I will not tune on test scores","Yalnız final değerlendirme – test skoruyla ayar yapmayacağım");enabled:!backend.modelBusy}
-                            Txt{Layout.fillWidth:true;wrapMode:Text.Wrap;color:muted;text:t("CV refits the entire stateless preprocessing recipe in each raw outer-training fold. Group and timestamp columns excluded from predictors. Stage B: numeric regression / binary classification.","CV, her ham dış eğitim fold'unda stateless ön işleme tarifini yeniden fit eder. Grup ve zaman sütunları tahmin edici değildir. B aşaması: sayısal regresyon / ikili sınıflandırma.")}
+                            Txt{Layout.fillWidth:true;wrapMode:Text.Wrap;color:muted;text:t("CV refits the entire stateless preprocessing recipe in each raw outer-training fold. Group and timestamp columns excluded from predictors. Stage C: numeric regression / binary classification.","CV, her ham dış eğitim fold'unda stateless ön işleme tarifini yeniden fit eder. Grup ve zaman sütunları tahmin edici değildir. C aşaması: sayısal regresyon / ikili sınıflandırma.")}
                             Action{objectName:"runModel";primary:true;Layout.fillWidth:true;text:t("▶ Train and evaluate","▶ Eğit ve değerlendir");enabled:!!modelPane.metadata.target&&!prepPane.dirty&&!backend.prepBusy&&!backend.scienceBusy&&!backend.busy&&modelSeed.acceptableInput&&modelPane.validParameters()&&(validationMode.currentIndex!==5||testConfirm.checked);onClicked:modelPane.run()}
                         }
                     }
@@ -1293,7 +1300,8 @@ ApplicationWindow {
                         }
                     }
                     GridLayout{visible:modelPane.tab===3&&!!modelPane.d.id;Layout.fillWidth:true;columns:modelPane.availableWidth>=700?2:1
-                        Plot{heading:t("Native feature importance (top 20)","Model özellik önemi (ilk 20)");visible:(modelPane.charts.importance||[]).length>0;kind:"category";categoryUnit:t("Importance","Önem");Layout.preferredHeight:expanded?650:Math.max(350,(points.length||0)*23+90);points:modelPane.charts.importance||[];subtitle:t("Mean over folds · common transformed features · not causal","Fold ortalaması · ortak dönüştürülmüş özellikler · nedensel değil")}
+                        Plot{heading:t("Native feature importance (top 20)","Model özellik önemi (ilk 20)");visible:(modelPane.charts.importance||[]).length>0;kind:"category";categoryUnit:t("Importance","Önem");Layout.preferredHeight:expanded?650:Math.max(350,(points.length||0)*23+90);points:modelPane.charts.importance||[];subtitle:(modelPane.d.importance||{}).method||""}
+                        Plot{objectName:"boostingLossPlot";heading:t("Boosting training loss","Boosting eğitim kaybı");visible:(modelPane.charts.training_loss||[]).length>0;kind:"line";points:modelPane.charts.training_loss||[];xLabel:t("Iteration","İterasyon");yLabel:modelPane.d.task==="regression"?"RMSE":"Log Loss";subtitle:t("Mean over folds · training data only · not a validation curve","Fold ortalaması · sadece eğitim verisi · doğrulama eğrisi değildir")}
                         Plot{heading:t("Fit time per fold (ms)","Fold eğitim süresi (ms)");kind:"category";categoryUnit:"ms";points:modelPane.charts.fit_times||[]}
                         Plot{heading:t("Predict time per fold (ms)","Fold tahmin süresi (ms)");kind:"category";categoryUnit:"ms";points:modelPane.charts.predict_times||[]}
                         Plot{heading:t("Actual vs predicted","Gerçek vs tahmin");visible:modelPane.d.task==="regression";kind:"identity";points:modelPane.charts.actual||[];reference:modelPane.charts.identity||[];xLabel:t("Actual","Gerçek");yLabel:t("Predicted","Tahmin")}
@@ -1393,10 +1401,10 @@ ApplicationWindow {
                         }
                     }
                     Item { Layout.fillHeight: true }
-                    Txt { text: "S001B-03-B · AURORA"; color: muted; font.pixelSize: 12 }
+                    Txt { text: "S001B-03-C · AURORA"; color: muted; font.pixelSize: 12 }
                 }
             }
         }
-        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 30; color: panel; Txt { anchors.verticalCenter: parent.verticalCenter; x: 14; text: "●  X-Trust PREMIUM  /  S001B-03-B  /  CPU "+(telemetry.cpu===undefined?"—":telemetry.cpu+"%")+"   RAM "+(telemetry.ram===undefined?"—":telemetry.ram+"%")+"   APP "+(telemetry.app===undefined?"—":telemetry.app+" MiB"); color: muted; font.pixelSize: 12 } }
+        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 30; color: panel; Txt { anchors.verticalCenter: parent.verticalCenter; x: 14; text: "●  X-Trust PREMIUM  /  S001B-03-C  /  CPU "+(telemetry.cpu===undefined?"—":telemetry.cpu+"%")+"   RAM "+(telemetry.ram===undefined?"—":telemetry.ram+"%")+"   APP "+(telemetry.app===undefined?"—":telemetry.app+" MiB"); color: muted; font.pixelSize: 12 } }
     }
 }

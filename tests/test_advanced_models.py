@@ -3,13 +3,13 @@ import csv,json,math
 from pathlib import Path
 from zipfile import ZipFile
 import pytest
-from xtrust.science.model_catalog import REG,CLS,models,configuration,build
+from xtrust.science.model_catalog import REG,CLS,BOOSTING,models,configuration,build
 from xtrust.science.model_training import run_experiment
 from xtrust.application.model_training import export_experiment
 from test_model_training import load
 
-NEW_REG=tuple(k for k in REG if k not in ("linear","ridge","lasso","elasticnet"))
-NEW_CLS=tuple(k for k in CLS if k not in ("logistic","knn","tree"))
+NEW_REG=tuple(k for k in REG if k not in ("linear","ridge","lasso","elasticnet",*BOOSTING))
+NEW_CLS=tuple(k for k in CLS if k not in ("logistic","knn","tree",*BOOSTING))
 
 @pytest.mark.parametrize("name",NEW_REG)
 def test_advanced_regression(name):
@@ -52,7 +52,7 @@ def test_bad_params(task,name,value):
     with pytest.raises(ValueError):configuration(task,name,value)
 
 def test_counts_and_parameter_defaults():
-    assert len(REG)==13 and len(CLS)==10
+    assert len(REG)==16 and len(CLS)==13
     for task in ("regression","classification"):
         for spec in models(task):
             defaults=configuration(task,spec["key"],{})

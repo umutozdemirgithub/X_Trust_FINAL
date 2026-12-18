@@ -1,5 +1,6 @@
-"""S001B-03-B: bounded, deterministic supervised experiments. No model deserialization."""
+"""S001B-03-C: bounded, deterministic supervised experiments. No model deserialization."""
 import json
+from importlib.metadata import version
 import math
 import platform
 import statistics
@@ -14,7 +15,7 @@ from xtrust.science.statistics import number
 from xtrust.science.advanced_preprocessing import ORDERED
 from xtrust.science.fitted_pipeline import digest
 
-from xtrust.science.model_catalog import REG, CLS, configuration, build, serial_params
+from xtrust.science.model_catalog import REG, CLS, BOOSTING, configuration, build, serial_params
 REGRESSION = tuple(REG)
 CLASSIFICATION = tuple(CLS)
 MODES = ("holdout", "test", "kfold", "stratified", "group", "walk")
@@ -144,7 +145,7 @@ def run_experiment(records,prepared,task,name,mode,k,seed,gap,param):
         raise ValueError("Model stage budget: 30,000 rows / 500,000 raw cells.")
     started=time.perf_counter();proc=psutil.Process();rss0=proc.memory_info().rss;cpu0=proc.cpu_times()
     labels=sorted({str(row[m["target_output_index"]]) for _,row in prepared.partitions["train"]}) if task=="classification" else []
-    if task=="classification" and len(labels)!=2:raise ValueError("Stage B supports exactly two outer-training classes; multiclass/multilabel comes later.")
+    if task=="classification" and len(labels)!=2:raise ValueError("Stage C supports exactly two outer-training classes; multiclass/multilabel comes later.")
     ts=m.get("timestamp_column")
     plan=None if mode in ("holdout","test") else plan_validation(records,prepared,mode,k,seed,m["source_columns"].index(ts) if ts else -1,gap)
     folds=plan["folds"] if plan else [None]
@@ -167,11 +168,36 @@ def run_experiment(records,prepared,task,name,mode,k,seed,gap,param):
             tick=time.perf_counter()
             with warnings.catch_warnings(record=True) as ws:
                 warnings.simplefilter("always",ConvergenceWarning)
-                model.fit(x,y)
+                # External estimators require stable integer class encoding; no evaluation rows enter fit.
+                external=name in BOOSTING
+                encoded=(y==labels[1]).astype(int) if external and task=="classification" else y
+                train_x,eval_x=x,z
+                history={}
+                if name=="xgb":
+                    model.fit(train_x,encoded,eval_set=[(train_x,encoded)],verbose=False)
+                    history=model.evals_result()["validation_0"]
+                elif name=="lgbm":
+                    import pandas as pd
+                    from lightgbm import log_evaluation
+                    names=[f"f{i}" for i in range(len(features))]
+                    train_x=pd.DataFrame(x,columns=names);eval_x=pd.DataFrame(z,columns=names)
+                    model.fit(train_x,encoded,eval_set=[(train_x,encoded)],eval_names=["train"],
+                              eval_metric="rmse" if task=="regression" else "binary_logloss",
+                              callbacks=[log_evaluation(0)])
+                    history=model.evals_result_["train"]
+                elif name=="cat":
+                    model.fit(train_x,encoded)
+                    history=model.get_evals_result()["learn"]
+                else:
+                    model.fit(train_x,encoded)
                 fit_ms=(time.perf_counter()-tick)*1000
                 predict_tick=time.perf_counter()
-                pred=model.predict(z)
-                prob=model.predict_proba(z)[:,list(model.classes_).index(labels[1])] if task=="classification" and name!="svm" else None
+                pred=np.asarray(model.predict(eval_x)).reshape(-1)
+                positive=1 if external else labels[1] if task=="classification" else None
+                prob=model.predict_proba(eval_x)[:,list(model.classes_).index(positive)] if task=="classification" and name!="svm" else None
+                if external and task=="classification":
+                    if not np.isin(pred,[0,1]).all():raise ValueError("Unexpected encoded prediction")
+                    pred=np.asarray(labels)[pred.astype(int)]
                 score=model.decision_function(z) if task=="classification" and name=="svm" else None
                 predict_ms=(time.perf_counter()-predict_tick)*1000
             if any(issubclass(w.category,ConvergenceWarning) for w in ws):raise ValueError("Model did not converge; review scaling and parameters")
@@ -187,6 +213,14 @@ def run_experiment(records,prepared,task,name,mode,k,seed,gap,param):
                     "fit_scope":"fold_train_only" if fold else "outer_train_only","metrics":metrics,"features":features,
                     "pipeline_fit_sha256":digest({"steps":[{k:v for k,v in step.items() if k not in ("changed_cells_or_rows","unseen","fallback_counts")} for step in fit.manifest["steps"]],"fit_assets":fit.fit_assets}),
                     "elapsed_ms":round((time.perf_counter()-tick)*1000,2),"fit_ms":round(fit_ms,2),"predict_ms":round(predict_ms,2),"native_importance":fold_importance}
+            if name in BOOSTING:
+                metric_name={"xgb":"rmse" if task=="regression" else "logloss",
+                             "lgbm":"rmse" if task=="regression" else "binary_logloss",
+                             "cat":"RMSE" if task=="regression" else "Logloss"}[name]
+                curve=[float(v) for v in history[metric_name]]
+                if not curve or not np.isfinite(curve).all():raise ValueError("Nonfinite boosting training history")
+                summary["training_loss"]={"metric":"RMSE" if task=="regression" else "Log Loss",
+                                          "scope":"fold_train_only","values":curve}
             summaries.append(summary)
             for j,i in enumerate(va):
                 predictions.append({"record":i,"fold":n,"actual":a[j].item(),"predicted":pred[j].item(),
@@ -215,13 +249,21 @@ def run_experiment(records,prepared,task,name,mode,k,seed,gap,param):
     if name=="quantile":advisor.append("Quantile regression estimates conditional quantile, not necessarily the conditional mean. Pinball Loss is scored at the requested quantile.")
     if name in ("rf","extra","gboost","ada","tree","tree_reg","hist"):
         advisor.append("Review max depth, leaf size and number of trees/iterations on validation data; larger models may overfit.")
+    if name in BOOSTING:
+        advisor.append("Boosting uses CPU, one thread and train-only objective history; no early stopping or tuning on validation/test. Compare depth, iterations and learning rate on validation data.")
     common=set.intersection(*(set(d) for d in importance)) if importance else set()
     ranked=sorted(((f,statistics.mean(d[f] for d in importance)) for f in common),key=lambda p:(-p[1],p[0]))
-    importance_info={"method":"native impurity/ensemble feature_importances_ (descriptive, not causal)","common_features":len(common),"folds":len(summaries),"available":bool(common),"ranked":[list(v) for v in ranked]}
+    method={"xgb":"XGBoost gain (normalized)","lgbm":"LightGBM split count",
+            "cat":"CatBoost PredictionValuesChange"}.get(name,"native impurity/ensemble feature_importances_")
+    importance_info={"method":method+" (descriptive, not causal)","common_features":len(common),"folds":len(summaries),"available":bool(common),"ranked":[list(v) for v in ranked]}
     charts=_charts(task,predictions,labels)
     charts["importance"]=[list(v) for v in ranked[:20]]
     charts["fit_times"]=[[str(f["fold"]),f["fit_ms"]] for f in summaries]
     charts["predict_times"]=[[str(f["fold"]),f["predict_ms"]] for f in summaries]
+    if name in BOOSTING:
+        curves=[f["training_loss"]["values"] for f in summaries]
+        # Equal fold weighting; only iterations present in every fold.
+        charts["training_loss"]=[[i+1,statistics.mean(c[i] for c in curves)] for i in range(min(map(len,curves)))]
     cpu1=proc.cpu_times()
     result={"schema":"xtrust-experiment-v1","id":uuid.uuid4().hex,"created_utc":datetime.now(timezone.utc).isoformat(),
             "source_sha256":m["source_sha256"],"target":m["target"],"task":task,"model":name,"mode":mode,
@@ -234,10 +276,10 @@ def run_experiment(records,prepared,task,name,mode,k,seed,gap,param):
             "elapsed_ms":round((time.perf_counter()-started)*1000,2),
             "rss_before_mib":round(rss0/1048576,2),"rss_after_mib":round(proc.memory_info().rss/1048576,2),
             "process_cpu_seconds":round(cpu1.user+cpu1.system-cpu0.user-cpu0.system,3),
-            "environment":{"python":platform.python_version(),"platform":platform.platform(),"sklearn":sklearn.__version__,"numpy":np.__version__,"scipy":scipy.__version__},
+            "environment":{"python":platform.python_version(),"platform":platform.platform(),"sklearn":sklearn.__version__,"numpy":np.__version__,"scipy":scipy.__version__,**({"boosting_library": {"xgb":"xgboost","lgbm":"lightgbm","cat":"catboost"}[name],"boosting_version":version({"xgb":"xgboost","lgbm":"lightgbm","cat":"catboost"}[name])} if name in BOOSTING else {})},
             "limitations":["Adjusted R² intentionally N/A for out-of-sample evaluation.",
                            "Pooled metrics and fold mean/SD are distinct; fold SD is descriptive, not a confidence interval.",
                            "Binary classification only; positive class is lexicographically second training label.",
-                           "No hyperparameter search, persistent executable model or inference in stage B."]}
+                           "No hyperparameter search, persistent executable model or inference in stage C."]}
     json.dumps(result,allow_nan=False)
     return result

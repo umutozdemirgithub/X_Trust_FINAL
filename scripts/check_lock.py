@@ -23,6 +23,10 @@ REQUIRED = {
     "scipy",
     "joblib",
     "threadpoolctl",
+    "xgboost",
+    "lightgbm",
+    "catboost",
+    "pandas",
 }
 
 

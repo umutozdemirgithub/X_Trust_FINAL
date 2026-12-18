@@ -7,6 +7,10 @@ from pathlib import Path
 from PySide6.QtCore import QObject, Property, Signal, Slot, QUrl, QTimer, QThread
 from PySide6.QtWidgets import QApplication, QFileDialog
 from PySide6.QtQml import QQmlApplicationEngine
+from PySide6.QtQuickControls2 import QQuickStyle
+
+# Explicit non-native style supports the custom AURORA control delegates on Windows.
+QQuickStyle.setStyle("Basic")
 from xtrust.ui.data_hub import ProfileThread
 from xtrust.ui.chart_export import write_chart_png
 

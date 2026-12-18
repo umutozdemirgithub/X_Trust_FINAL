@@ -48,6 +48,26 @@ CLS = {
  "gnb":("Gaussian Naive Bayes",[numeric("var_smoothing","Variance smoothing",1e-9,1e-12,.1)]),
 }
 
+# CPU-only boosting families. Parameters are intentionally bounded for laptops.
+BOOSTING = ("xgb", "lgbm", "cat")
+BOOST_DEPTH = numeric("max_depth","Max depth / Derinlik",4,1,8,True)
+SUBSAMPLE = numeric("subsample","Row sample / Satır örnekleme",.9,.5,1)
+COLSAMPLE = numeric("colsample_bytree","Feature sample / Özellik örnekleme",.9,.5,1)
+L2 = numeric("reg_lambda","L2 regularization",1,0,100)
+XGB_FIELDS = [EST,RATE,BOOST_DEPTH,SUBSAMPLE,COLSAMPLE,L2,
+              numeric("min_child_weight","Min child weight",1,0,100),
+              numeric("reg_alpha","L1 regularization",0,0,100)]
+LGB_FIELDS = [EST,RATE,BOOST_DEPTH,SUBSAMPLE,COLSAMPLE,L2,
+              numeric("num_leaves","Leaves / Yapraklar",15,2,255,True),
+              numeric("min_child_samples","Min child samples",5,1,100,True)]
+CAT_FIELDS = [EST,RATE,numeric("depth","Depth / Derinlik",4,1,8,True),
+              numeric("l2_leaf_reg","L2 leaf regularization",3,0,100),
+              numeric("random_strength","Random strength",1,0,10),
+              numeric("bagging_temperature","Bagging temperature",1,0,10)]
+for registry in (REG,CLS):
+    registry.update(xgb=("XGBoost",XGB_FIELDS),lgbm=("LightGBM",LGB_FIELDS),cat=("CatBoost",CAT_FIELDS))
+
+
 def models(task):
     registry=REG if task=="regression" else CLS if task=="classification" else {}
     return [dict(key=k,label=label,parameters=fields) for k,(label,fields) in registry.items()]
@@ -77,6 +97,8 @@ def configuration(task,name,values):
                 v=int(v)
             else:v=float(v)
         result[f["key"]]=v
+    if name=="lgbm" and result["num_leaves"]>2**result["max_depth"]:
+        raise ValueError("LightGBM num_leaves must not exceed 2^max_depth")
     return result
 
 def build(task,name,params,seed,n,features):
@@ -117,6 +139,29 @@ def build(task,name,params,seed,n,features):
         depth=p.pop("max_depth")
         estimator=(DecisionTreeRegressor if reg else DecisionTreeClassifier)(max_depth=depth,random_state=seed)
         return (AdaBoostRegressor if reg else AdaBoostClassifier)(**p,estimator=estimator,random_state=seed)
+    if name in BOOSTING:
+        depth=p.get("max_depth",p.get("depth",4))
+        work=n*features*p["n_estimators"]
+        if work>100_000_000 or n*p["n_estimators"]*2**depth>160_000_000:
+            raise ValueError("Boosting work budget exceeded; reduce depth, trees or predictors")
+        if name=="xgb":
+            from xgboost import XGBClassifier, XGBRegressor
+            return (XGBRegressor if reg else XGBClassifier)(
+                **p,objective="reg:squarederror" if reg else "binary:logistic",
+                eval_metric="rmse" if reg else "logloss",random_state=seed,
+                n_jobs=1,tree_method="hist",device="cpu",verbosity=0)
+        if name=="lgbm":
+            from lightgbm import LGBMClassifier,LGBMRegressor
+            return (LGBMRegressor if reg else LGBMClassifier)(
+                **p,objective="regression" if reg else "binary",random_state=seed,
+                n_jobs=1,verbosity=-1,device_type="cpu",deterministic=True,
+                force_col_wise=True,subsample_freq=1)
+        from catboost import CatBoostRegressor,CatBoostClassifier
+        p["iterations"]=p.pop("n_estimators")
+        return (CatBoostRegressor if reg else CatBoostClassifier)(
+            **p,loss_function="RMSE" if reg else "Logloss",random_seed=seed,
+            thread_count=1,task_type="CPU",verbose=False,allow_writing_files=False,
+            bootstrap_type="Bayesian",use_best_model=False)
     if name=="gnb":return GaussianNB(**p)
     raise ValueError("Unsupported model")
 
@@ -127,5 +172,7 @@ def serial_params(model):
         if hasattr(v,"get_params"):return {"estimator":type(v).__name__,"parameters":{k:clean(x) for k,x in v.get_params(deep=False).items()}}
         if isinstance(v,dict):return {k:clean(x) for k,x in v.items()}
         if isinstance(v,(list,tuple)):return [clean(x) for x in v]
+        if isinstance(v,float) and not math.isfinite(v):
+            return "NaN" if math.isnan(v) else ("Infinity" if v>0 else "-Infinity")
         return v
     return {k:clean(v) for k,v in model.get_params(deep=False).items()}
