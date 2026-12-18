@@ -175,6 +175,56 @@ def run_experiment(records,prepared,task,name,mode,k,seed,gap,param):
                 raise ValueError("Missing training class or unknown evaluation class")
             if name=="knn" and len(x)*len(z)*len(features)>30_000_000:
                 raise ValueError("KNN prediction work budget exceeded")
+            chronological=mode=="walk" or m["split_mode"] in ("ordered","chronological")
+            if name=="dnn" and chronological:
+                order=np.argsort(tr); x=x[order]; y=y[order]; tr=[tr[i] for i in order]
+            inner_split=None
+            if name=="dnn" and chosen.get("validation_fraction",0)>0:
+                from sklearn.model_selection import train_test_split
+                indices=np.arange(len(tr))
+                if chronological:
+                    cut=len(tr)-int(np.ceil(len(tr)*chosen["validation_fraction"]))
+                    it,iv=indices[:cut],indices[cut:]
+                else:
+                    from xtrust.science.validation import related_groups
+                    from sklearn.model_selection import GroupShuffleSplit
+                    cols=m["source_columns"]
+                    group=cols.index(m["group_column"]) if m.get("group_column") else -1
+                    target=cols.index(m["target"])
+                    timestamp=cols.index(m["timestamp_column"]) if m.get("timestamp_column") else -1
+                    dropped=set(m.get("excluded_features", [])) | {s["column"] for s in m["pipeline_spec"] if s["method"]=="drop"}
+                    features_raw=[j for j in range(len(cols)) if j not in (target,timestamp) and j not in dropped]
+                    groups=related_groups([records[i-1] for i in tr],features_raw,group)
+                    if group<0 and all(len(g)==1 for g in groups):
+                        it,iv=train_test_split(indices,test_size=chosen["validation_fraction"],random_state=seed,stratify=y if task=="classification" else None)
+                    else:
+                        if len(groups)<2: raise ValueError("Insufficient independent inner groups")
+                        membership=np.empty(len(tr),dtype=int)
+                        for gi,g in enumerate(groups): membership[g]=gi
+                        candidates=GroupShuffleSplit(n_splits=64,test_size=chosen["validation_fraction"],random_state=seed)
+                        feasible=[]
+                        for t,v in candidates.split(indices,groups=membership):
+                            if len(t)<2 or (task=="classification" and (set(y[t])!=set(labels) or set(y[v])!=set(labels))): continue
+                            error=abs(len(v)/len(tr)-chosen["validation_fraction"])
+                            if task=="classification": error+=sum(abs(np.mean(y[v]==label)-np.mean(y==label)) for label in labels)
+                            feasible.append((error,t,v))
+                        if not feasible: raise ValueError("No class-complete independent inner group split")
+                        _,it,iv=min(feasible,key=lambda item:item[0])
+                train_ids=[tr[i] for i in it]; valid_ids=[tr[i] for i in iv]
+                if len(train_ids)<2: raise ValueError("Insufficient inner training rows")
+                # Learn preprocessing exclusively from inner training rows.
+                fit=refit_fold(records,m,{"train_ids":train_ids,"validation_ids":valid_ids+va})
+                ti,tx,ty,features=_matrix(fit,"train",task)
+                vi,vx,vy,_=_matrix(fit,"validation",task)
+                lookup={v:i for i,v in enumerate(vi)}
+                if set(ti)!=set(train_ids) or set(vi)!=set(valid_ids+va):
+                    raise ValueError("Inner preprocessing changed partition membership")
+                if task=="classification" and set(ty)!=set(labels): raise ValueError("Inner training lacks a class")
+                ii=[lookup[v] for v in valid_ids]; ei=[lookup[v] for v in va]
+                x=np.concatenate([tx,vx[ii]]); y=np.concatenate([ty,vy[ii]])
+                z=vx[ei]; a=vy[ei]; tr=ti+valid_ids
+                inner_split=(np.arange(len(ti)),np.arange(len(ti),len(tr)))
+                if any(s["kind"]=="exact_target_copy" for s in fit.manifest["leakage_flags"]): raise ValueError("Inner target copy detected")
             model=build(task,name,chosen,seed,len(x),len(features),len(labels));params=serial_params(model)
             tick=time.perf_counter()
             with warnings.catch_warnings(record=True) as ws:
@@ -199,6 +249,8 @@ def run_experiment(records,prepared,task,name,mode,k,seed,gap,param):
                 elif name=="cat":
                     model.fit(train_x,encoded)
                     history=model.get_evals_result()["learn"]
+                elif name=="dnn":
+                    model.fit(train_x,encoded,chronological=chronological,split=inner_split)
                 else:
                     model.fit(train_x,encoded)
                 fit_ms=(time.perf_counter()-tick)*1000
@@ -224,6 +276,11 @@ def run_experiment(records,prepared,task,name,mode,k,seed,gap,param):
                     "fit_scope":"fold_train_only" if fold else "outer_train_only","metrics":metrics,"features":features,
                     "pipeline_fit_sha256":digest({"steps":[{k:v for k,v in step.items() if k not in ("changed_cells_or_rows","unseen","fallback_counts")} for step in fit.manifest["steps"]],"fit_assets":fit.fit_assets}),
                     "elapsed_ms":round((time.perf_counter()-tick)*1000,2),"fit_ms":round(fit_ms,2),"predict_ms":round(predict_ms,2),"native_importance":fold_importance}
+            if name=="dnn":
+                summary["training_loss"]={"metric":"DNN train loss (scaled MSE or cross entropy)","scope":"fold_train_only" if fold else "outer_train_only","values":model.loss_curve_}
+                summary["internal_validation"]={"scope":"inner_train_only_preprocessing","chronological":chronological,"train_ids":[tr[i] for i in model.internal_train_indices_],"validation_ids":[tr[i] for i in model.internal_validation_indices_],"best_epoch":getattr(model,"best_epoch_",None),"hidden_widths":model.hidden_widths_}
+                summary["validation_loss"]={"values":model.validation_loss_curve_}
+                summary["learning_rate"]={"values":model.learning_rate_curve_}
             if name=="mlp":
                 summary["training_loss"]={"metric":"Training objective (sklearn MLP)","values":[float(v) for v in model.loss_curve_]}
             if name in BOOSTING:
@@ -274,10 +331,14 @@ def run_experiment(records,prepared,task,name,mode,k,seed,gap,param):
     charts["importance"]=[list(v) for v in ranked[:20]]
     charts["fit_times"]=[[str(f["fold"]),f["fit_ms"]] for f in summaries]
     charts["predict_times"]=[[str(f["fold"]),f["predict_ms"]] for f in summaries]
-    if name in (*BOOSTING,"mlp"):
+    if name in (*BOOSTING,"mlp","dnn"):
         curves=[f["training_loss"]["values"] for f in summaries]
         # Equal fold weighting; only iterations present in every fold.
         charts["training_loss"]=[[i+1,statistics.mean(c[i] for c in curves)] for i in range(min(map(len,curves)))]
+    if name=="dnn":
+        for key in ("validation_loss","learning_rate"):
+            curves=[f[key]["values"] for f in summaries]
+            charts[key]=[[i+1,statistics.mean(c[i] for c in curves)] for i in range(min(map(len,curves)))]
     cpu1=proc.cpu_times()
     result={"schema":"xtrust-experiment-v1","id":uuid.uuid4().hex,"created_utc":datetime.now(timezone.utc).isoformat(),
             "source_sha256":m["source_sha256"],"target":m["target"],"task":task,"model":name,"mode":mode,

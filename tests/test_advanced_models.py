@@ -52,7 +52,7 @@ def test_bad_params(task,name,value):
     with pytest.raises(ValueError):configuration(task,name,value)
 
 def test_counts_and_parameter_defaults():
-    assert len(REG)==17 and len(CLS)==14
+    assert len(REG)==18 and len(CLS)==15
     for task in ("regression","classification"):
         for spec in models(task):
             defaults=configuration(task,spec["key"],{})

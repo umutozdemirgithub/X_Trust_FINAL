@@ -78,6 +78,16 @@ REG["mlp"]=("MLP Regressor",NEURAL_FIELDS)
 CLS["mlp"]=("MLP Classifier",NEURAL_FIELDS)
 
 
+DNN_FIELDS = [numeric("width","Hidden width",32,4,256,True),numeric("layers","Hidden layers",3,1,8,True),
+ *[numeric(f"width_{i}",f"Layer {i} width (0=default)",0,0,256,True) for i in range(1,9)],
+ choice("activation","Activation","relu",["relu","gelu","tanh","silu","leaky_relu"]),
+ choice("optimizer","Optimizer","AdamW",["Adam","AdamW","SGD","RMSprop"]),
+ choice("device","Device","cpu",["cpu","cuda"]),numeric("epochs","Epochs",80,1,500,True),
+ numeric("batch_size","Batch size",32,2,512,True),numeric("learning_rate","Learning rate",.01,.00001,.1),
+ numeric("validation_fraction","Internal validation fraction",0,0,.4),numeric("patience","Early stopping patience (0=off)",0,0,100,True), choice("scheduler","LR scheduler","off",["off","plateau"]),numeric("lr_patience","LR patience",3,1,50,True),choice("batch_norm","Batch normalization","off",["off","on"]),numeric("dropout","Dropout",0,0,.8),numeric("l1","L1",0,0,1),numeric("l2","L2",.0001,0,1)]
+REG["dnn"]=("PyTorch DNN Regressor",DNN_FIELDS)
+CLS["dnn"]=("PyTorch DNN Classifier",DNN_FIELDS)
+
 def models(task):
     registry=REG if task=="regression" else CLS if task=="classification" else {}
     return [dict(key=k,label=label,parameters=fields) for k,(label,fields) in registry.items()]
@@ -122,6 +132,9 @@ def build(task,name,params,seed,n,features,nclasses=2):
     from sklearn.naive_bayes import GaussianNB
     p=dict(params);reg=task=="regression"
     if "class_weight" in p and p["class_weight"]=="none":p["class_weight"]=None
+    if name=="dnn":
+        from xtrust.science.torch_dnn import TorchDNN
+        return TorchDNN(task,seed,**p)
     if name=="mlp":
         from sklearn.neural_network import MLPRegressor, MLPClassifier
         width=p.pop("width"); layers=p.pop("layers")

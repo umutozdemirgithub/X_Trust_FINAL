@@ -6,7 +6,7 @@ ApplicationWindow {
     id: win
     visible: true
     width: 1440; height: 900; minimumWidth: 760; minimumHeight: 650
-    title: "X-Trust | Research Studio — S001B-03-D-HF01"
+    title: "X-Trust | Research Studio — S001B-03-E01-HF02"
     property bool dark: true
     property bool turkish: false
     property bool compact: false
@@ -549,26 +549,26 @@ ApplicationWindow {
                                 Action { text: "›"; enabled: (page+1)*pageSize < selection.total; onClicked: page++ }
                             }
                             RowLayout { Layout.fillWidth: true
-                                ComboBox { id: qualityBox; Layout.fillWidth: true; model: [t("All rows","Tüm satırlar"),t("Missing cells","Eksik hücre"),t("Duplicate groups","Tekrar grupları")]; onCurrentIndexChanged: win.qualityFilter=currentIndex }
-                                ComboBox { model: [25,50,100,250]; onActivated: { win.pageSize=Number(currentText); win.page=0 } }
+                                ScienceCombo { id: qualityBox; Layout.fillWidth: true; model: [t("All rows","Tüm satırlar"),t("Missing cells","Eksik hücre"),t("Duplicate groups","Tekrar grupları")]; onCurrentIndexChanged: win.qualityFilter=currentIndex }
+                                ScienceCombo { model: [25,50,100,250]; onActivated: { win.pageSize=Number(currentText); win.page=0 } }
                                 Action { text: t("Copy page","Sayfayı kopyala"); enabled: cols.length>0; onClicked: { var lines=[cols].concat(shown); backend.copyText(lines.map(function(r){return r.map(function(v){return '"'+String(v).replace(/"/g,'""')+'"'}).join(',')}).join('\n')) } }
                             }
                             RowLayout { Layout.fillWidth: true
-                                ComboBox { id: filterBox; Layout.preferredWidth: 145; model: [t("All columns","Tüm sütunlar")].concat(cols); onActivated: win.filterColumn = currentIndex - 1 }
+                                ScienceCombo { id: filterBox; Layout.preferredWidth: 145; model: [t("All columns","Tüm sütunlar")].concat(cols); onActivated: win.filterColumn = currentIndex - 1 }
                                 TextField { id: filterText; Layout.fillWidth: true; enabled: filterColumn >= 0; placeholderText: t("Column contains…","Sütun içerir…"); color: ink; onTextChanged: win.filterTerm = text; background: Rectangle { color: bg; radius: 7; border.color: edge } }
                                 Action { text: t("Statistics","İstatistik"); enabled: cols.length>0; onClicked: win.openScience(0) }
                                 Action { text: t("Export CSV","CSV aktar"); enabled: cols.length>0; onClicked: backend.exportCsv(query, qualityFilter, sortColumn, ascending, filterColumn, filterTerm, secondary, secondaryAscending) }
                             }
                             Txt { visible: !cols.length; text: t("Your records will appear here.","Kayıtlarınız burada görünecek."); color: muted }
                             RowLayout { Layout.fillWidth: true
-                                ComboBox { id: manage; Layout.fillWidth: true; model: cols }
+                                ScienceCombo { id: manage; Layout.fillWidth: true; model: cols }
                                 Action { text: t("Hide/show","Gizle/göster"); enabled: manage.currentIndex>=0; onClicked: { var i=manage.currentIndex; if(i===pinnedColumn) pinnedColumn=-1; hiddenColumns=hiddenColumns.indexOf(i)<0?hiddenColumns.concat([i]):hiddenColumns.filter(function(v){return v!==i}) } }
                                 Action { text: t("Pin","Sabitle"); enabled: manage.currentIndex>=0; onClicked: { var i=manage.currentIndex; hiddenColumns=hiddenColumns.filter(function(v){return v!==i}); pinnedColumn=pinnedColumn===i?-1:i } }
                                 Action { text: "−"; onClicked: columnWidth=Math.max(80,columnWidth-20) }
                                 Action { text: "+"; onClicked: columnWidth=Math.min(360,columnWidth+20) }
                             }
                             RowLayout { Layout.fillWidth: true
-                                ComboBox { id: secondaryBox; Layout.fillWidth: true; model: [t("Secondary sort","İkincil sıralama")].concat(cols); onActivated: secondary=currentIndex-1 }
+                                ScienceCombo { id: secondaryBox; Layout.fillWidth: true; model: [t("Secondary sort","İkincil sıralama")].concat(cols); onActivated: secondary=currentIndex-1 }
                                 Action { text: secondaryAscending?"↑":"↓"; onClicked: secondaryAscending=!secondaryAscending }
                                 Action { text: t("Reset","Sıfırla"); onClicked: { searchBox.clear(); query=""; filterText.clear(); filterBox.currentIndex=0; filterColumn=-1; qualityBox.currentIndex=0; qualityFilter=0; secondaryBox.currentIndex=0; secondary=-1; sortColumn=-1; page=0 } }
                                 Action { text: t("Copy selection","Seçimi kopyala"); enabled: selectedRow>=0; onClicked: { var r=shown[selectedRow]; backend.copyText(selectedColumn<0?r.map(function(v){return '"'+String(v).replace(/"/g,'""')+'"'}).join(','):String(r[selectedColumn])) } }
@@ -1554,7 +1554,9 @@ ApplicationWindow {
                     }
                     GridLayout{visible:modelPane.tab===3&&!!modelPane.d.id;Layout.fillWidth:true;columns:modelPane.availableWidth>=700?2:1
                         Plot{heading:t("Native feature importance (top 20)","Model özellik önemi (ilk 20)");visible:(modelPane.charts.importance||[]).length>0;kind:"category";categoryUnit:t("Importance","Önem");Layout.preferredHeight:expanded?650:Math.max(350,(points.length||0)*23+90);points:modelPane.charts.importance||[];subtitle:(modelPane.d.importance||{}).method||""}
-                        Plot{objectName:"boostingLossPlot";heading:t("Boosting training loss","Boosting eğitim kaybı");visible:(modelPane.charts.training_loss||[]).length>0;kind:"line";points:modelPane.charts.training_loss||[];xLabel:t("Iteration","İterasyon");yLabel:modelPane.d.task==="regression"?"RMSE":"Log Loss";subtitle:t("Mean over folds · training data only · not a validation curve","Fold ortalaması · sadece eğitim verisi · doğrulama eğrisi değildir")}
+                        Plot{objectName:"boostingLossPlot";heading:t("Model training loss","Model eğitim kaybı");visible:(modelPane.charts.training_loss||[]).length>0;kind:"line";points:modelPane.charts.training_loss||[];xLabel:t("Iteration","İterasyon");yLabel:t("Training objective","Eğitim kaybı");subtitle:t("Mean over folds · training data only · not a validation curve","Fold ortalaması · sadece eğitim verisi · doğrulama eğrisi değildir")}
+                        Plot{objectName:"dnnValidationLossPlot";heading:t("DNN internal validation loss","DNN iç doğrulama kaybı");visible:(modelPane.charts.validation_loss||[]).length>0;kind:"line";points:modelPane.charts.validation_loss||[];xLabel:t("Epoch","Epoch");yLabel:t("Loss","Kayıp");subtitle:t("Internal split after outer preprocessing · not outer test","Dış ön işleme sonrası iç bölme · dış test değildir")}
+                        Plot{objectName:"dnnLearningRatePlot";heading:t("DNN learning rate","DNN öğrenme oranı");visible:(modelPane.charts.learning_rate||[]).length>0;kind:"line";points:modelPane.charts.learning_rate||[];xLabel:"Epoch";yLabel:"LR"}
                         Plot{heading:t("Fit time per fold (ms)","Fold eğitim süresi (ms)");kind:"category";categoryUnit:"ms";points:modelPane.charts.fit_times||[]}
                         Plot{heading:t("Predict time per fold (ms)","Fold tahmin süresi (ms)");kind:"category";categoryUnit:"ms";points:modelPane.charts.predict_times||[]}
                         Plot{heading:t("Actual vs predicted","Gerçek vs tahmin");visible:modelPane.d.task==="regression";kind:"identity";points:modelPane.charts.actual||[];reference:modelPane.charts.identity||[];xLabel:t("Actual","Gerçek");yLabel:t("Predicted","Tahmin")}
@@ -1660,10 +1662,10 @@ ApplicationWindow {
                         }
                     }
                     Item { Layout.fillHeight: true }
-                    Txt { text: "S001B-03-D-HF01 · AURORA"; color: muted; font.pixelSize: 12 }
+                    Txt { text: "S001B-03-E01-HF02 · AURORA"; color: muted; font.pixelSize: 12 }
                 }
             }
         }
-        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 30; color: panel; Txt { anchors.verticalCenter: parent.verticalCenter; x: 14; text: "●  X-Trust PREMIUM  /  S001B-03-D-HF01  /  CPU "+(telemetry.cpu===undefined?"—":telemetry.cpu+"%")+"   RAM "+(telemetry.ram===undefined?"—":telemetry.ram+"%")+"   APP "+(telemetry.app===undefined?"—":telemetry.app+" MiB"); color: muted; font.pixelSize: 12 } }
+        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 30; color: panel; Txt { anchors.verticalCenter: parent.verticalCenter; x: 14; text: "●  X-Trust PREMIUM  /  S001B-03-E01-HF02  /  CPU "+(telemetry.cpu===undefined?"—":telemetry.cpu+"%")+"   RAM "+(telemetry.ram===undefined?"—":telemetry.ram+"%")+"   APP "+(telemetry.app===undefined?"—":telemetry.app+" MiB"); color: muted; font.pixelSize: 12 } }
     }
 }

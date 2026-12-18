@@ -638,6 +638,8 @@ def main():
     engine.load(str(Path(__file__).with_name('Studio.qml')))
     if not engine.rootObjects():
         return 1
+    if "--startup-smoke" in sys.argv:
+        return 0 if engine.rootObjects()[0].property("visible") else 2
     result = app.exec()
     if bridge.worker:
         bridge.worker.requestInterruption()
