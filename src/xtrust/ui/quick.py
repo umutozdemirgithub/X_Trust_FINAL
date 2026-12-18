@@ -1,6 +1,7 @@
 """Experimental Qt Quick presentation; existing Widgets entry remains available."""
 import sys
 import re
+import json
 import psutil
 from pathlib import Path
 from PySide6.QtCore import QObject, Property, Signal, Slot, QUrl, QTimer, QThread
@@ -15,6 +16,7 @@ from xtrust.application.scientific import report
 
 
 from xtrust.application.dashboard import dashboard, report_text
+from xtrust.application.preprocessing import prepare, preview as prep_preview, export_bundle
 
 
 class ScienceThread(QThread):
@@ -32,15 +34,34 @@ class ScienceThread(QThread):
             self.failed.emit(str(exc))
 
 
+class PrepThread(QThread):
+    ready = Signal(object)
+    failed = Signal(str)
+
+    def __init__(self, args, parent):
+        super().__init__(parent)
+        self.args = args
+
+    def run(self):
+        try:
+            self.ready.emit(prepare(*self.args))
+        except (ValueError, ArithmeticError, TypeError, KeyError) as exc:
+            self.failed.emit(str(exc))
+
+
 class Bridge(QObject):
     changed = Signal()
     telemetryChanged = Signal()
     scienceChanged = Signal()
+    prepChanged = Signal()
 
     def __init__(self):
         super().__init__()
         self.worker = None
         self.science_worker = None
+        self.prep_worker = None
+        self.prep_result = None
+        self.prep_error = ""
         self.science_data = {}
         self.science_error = ""
         self.data = {}
@@ -116,9 +137,12 @@ class Bridge(QObject):
 
     @Slot(QUrl)
     def load(self, url):
-        if self.running or self.science_worker or not url.isLocalFile():
+        if self.running or self.science_worker or self.prep_worker or not url.isLocalFile():
             return
         self.data = {}
+        self.prep_result = None
+        self.prep_error = ""
+        self.prepChanged.emit()
         self.science_data = {}
         self.science_error = ""
         self.scienceChanged.emit()
@@ -181,6 +205,87 @@ class Bridge(QObject):
             self.message = str(exc)
             self.changed.emit()
 
+    @Property(bool, notify=prepChanged)
+    def prepBusy(self):
+        return self.prep_worker is not None
+
+    @Property('QVariantMap', notify=prepChanged)
+    def prepSummary(self):
+        return self.prep_result.manifest if self.prep_result else {}
+
+    @Property(str, notify=prepChanged)
+    def prepError(self):
+        return self.prep_error
+
+    @Slot(int, int, str, int, int, int, bool, 'QVariantList')
+    def runPrep(self, target, group, mode, train, val, seed, dedup, steps):
+        if self.explorer is None or self.running or self.prep_worker or self.science_worker:
+            return
+        self.prep_result = None
+        self.prep_error = ""
+        args = (self.explorer.records, self.data["columns"], self.data["sha256"], target, group, mode, train, val, seed, dedup, [dict(s) for s in steps])
+        self.prep_worker = PrepThread(args,self)
+        self.prep_worker.ready.connect(self.prep_ready)
+        self.prep_worker.failed.connect(self.prep_failed)
+        self.prep_worker.finished.connect(self.prep_finished)
+        self.prepChanged.emit()
+        self.prep_worker.start()
+
+    @Slot(object)
+    def prep_ready(self, result):
+        self.prep_result = result
+        self.prepChanged.emit()
+
+    @Slot(str)
+    def prep_failed(self, error):
+        self.prep_error = error
+        self.prepChanged.emit()
+
+    @Slot()
+    def prep_finished(self):
+        self.prep_worker.deleteLater()
+        self.prep_worker = None
+        self.prepChanged.emit()
+
+    @Slot(str, int, result='QVariantMap')
+    def prepPreview(self, partition, page):
+        if self.prep_result is None:
+            return {"columns":[],"rows":[],"total":0}
+        return prep_preview(self.prep_result, partition, page)
+
+    @Slot(str, int, result='QVariantMap')
+    def prepBefore(self, partition, page):
+        if self.prep_result is None or self.explorer is None:
+            return {"columns":[],"rows":[],"total":0}
+        current=prep_preview(self.prep_result,partition,page)
+        return {"columns":self.data["columns"],"total":current["total"],
+                "rows":[[r[0],*[v[:512] for v in self.explorer.records[r[0]-1]]] for r in current["rows"]]}
+
+    @Slot(bool,result=bool)
+    def copyPrepManifest(self, turkish):
+        if not self.prep_result:
+            return False
+        text=json.dumps(self.prep_result.manifest,ensure_ascii=False,indent=2,allow_nan=False)
+        QApplication.clipboard().setText(text)
+        return QApplication.clipboard().text()==text
+
+    @Slot(bool,result=str)
+    def exportPrep(self,turkish):
+        if not self.prep_result or self.prep_worker:
+            return ""
+        dialog=QFileDialog(None,"Bölümleri dışa aktar" if turkish else "Export data partitions")
+        dialog.setAcceptMode(QFileDialog.AcceptMode.AcceptSave)
+        dialog.setNameFilter("ZIP (*.zip)")
+        dialog.setDefaultSuffix("zip")
+        dialog.selectFile("XTRUST_PREPROCESSED.zip")
+        if not dialog.exec():
+            return ""
+        try:
+            export_bundle(self.prep_result,Path(dialog.selectedFiles()[0]))
+        except (OSError,ValueError) as exc:
+            return ("Dışa aktarım başarısız: " if turkish else "Export failed: ")+str(exc)
+        return "ZIP kaydedildi." if turkish else "ZIP saved."
+
     @Property('QVariantMap', notify=scienceChanged)
     def science(self):
         return self.science_data
@@ -195,7 +300,7 @@ class Bridge(QObject):
 
     @Slot(int, int)
     def analyze(self, a, b):
-        if self.explorer is None or self.running or self.science_worker:
+        if self.explorer is None or self.running or self.science_worker or self.prep_worker:
             return
         self.science_data = {}
         self.science_error = ""
@@ -267,6 +372,8 @@ def main():
         bridge.worker.wait()
     if bridge.science_worker:
         bridge.science_worker.wait()
+    if bridge.prep_worker:
+        bridge.prep_worker.wait()
     del engine
     return result
 

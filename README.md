@@ -1,3 +1,7 @@
+# X-Trust FINAL — S001B-02-A candidate
+
+Latest status: see PROJECT_STATE.md, S001B_02_A_STATUS.md, S001B_02_A_ACCEPTANCE_TR.md. Windows: INSTALL.bat, TEST_S001B_02_A.bat, START_QML.bat. The following notes are historical; earlier pending items may have been superseded.
+
 # S001A partial foundation — NOT ACCEPTED
 Python 3.11 x64 recommended. Install PySide6==6.8.3 and pytest in a clean venv. Run with PYTHONPATH=src and python -m xtrust.ui.main. Qt and Windows not tested. No scientific modules implemented. This is not the complete candidate. Dependency hashes, worker, checkpoint automation, packaging and physical acceptance remain pending.
 
