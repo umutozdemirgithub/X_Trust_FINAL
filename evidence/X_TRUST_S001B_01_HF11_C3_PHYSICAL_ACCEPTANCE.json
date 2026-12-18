@@ -1,0 +1,82 @@
+{
+  "stage": "S001B-01",
+  "version": "HF11-C3",
+  "date": "2026-12-18",
+  "evidence_type": "project owner reported physical Windows acceptance in chat",
+  "source_sha256": "f81f7ad49d980e7fdef8557507ea5fd9075564e67d0888af2213896ac28cab2a",
+  "results": [
+    {
+      "check": "Uygulama hatasız açılıyor.",
+      "result": "PASS"
+    },
+    {
+      "check": "Yeni bilimsel demo CSV yükleniyor.",
+      "result": "PASS"
+    },
+    {
+      "check": "Histogram tasarımı başarılı.",
+      "result": "PASS"
+    },
+    {
+      "check": "KDE ve ECDF grafikleri başarılı.",
+      "result": "PASS"
+    },
+    {
+      "check": "Q-Q ve referans doğrusu başarılı.",
+      "result": "PASS"
+    },
+    {
+      "check": "Box Plot tasarımı başarılı.",
+      "result": "PASS"
+    },
+    {
+      "check": "Scatter Plot ve regresyon doğrusu başarılı.",
+      "result": "PASS"
+    },
+    {
+      "check": "Heatmap ve renk ölçeği başarılı.",
+      "result": "PASS"
+    },
+    {
+      "check": "Aykırı değer grafikleri başarılı.",
+      "result": "PASS"
+    },
+    {
+      "check": "Fareyle grafik değerleri görüntüleniyor.",
+      "result": "PASS"
+    },
+    {
+      "check": "Grafik büyütme ve küçültme çalışıyor.",
+      "result": "PASS"
+    },
+    {
+      "check": "PNG dışa aktarma çalışıyor.",
+      "result": "PASS"
+    },
+    {
+      "check": "Açık/koyu tema ve Aurora sorunsuz.",
+      "result": "PASS"
+    },
+    {
+      "check": "HF11-C2 fonksiyonlarında regresyon yok.",
+      "result": "PASS"
+    },
+    {
+      "check": "Uygulama normal kapanıyor.",
+      "result": "PASS"
+    }
+  ],
+  "passed": 15,
+  "failed": 0,
+  "scores_out_of_10": {
+    "dark_theme": 8,
+    "light_theme": 8,
+    "scientific_chart_quality": 8
+  },
+  "notes": "",
+  "limitations": [
+    "No new Windows console logs or screenshots supplied with this report",
+    "Not an independent second-PC test",
+    "Visual target 9/10 not reached; functionally accepted"
+  ]
+}

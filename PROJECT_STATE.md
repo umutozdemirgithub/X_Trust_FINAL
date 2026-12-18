@@ -1,11 +1,15 @@
 # PROJECT STATE — X-Trust FINAL
-Recorded 2026-12-18.
-- S000 specification v1.1: owner approved as baseline.
-- Current work: S001B-01 Data Hub, HF11-C3 Scientific Dashboard candidate.
-- Owner physically accepted HF10 Aurora and HF11-A/B dataset explorer; HF11-C1 partial acceptance only (advisor/report not confirmed and modal design rejected). HF11-C2 passed all 15 physical checks; both themes 8/10, chart quality improvement required.
-- HF11-C3: targeted Python tests and Qt Linux offscreen smoke passed; Windows physical acceptance pending. See HF11_C3_STATUS.md and HF11_C3_ACCEPTANCE_TR.md.
-- Candidate is not frozen or released. Repository commit and Drive archive of this candidate have not been confirmed.
-- Target repository: umutozdemirgithub/X_Trust_FINAL.
-- Target Drive folder: 1iAwE7UXhqkZ57tj1UQmy0ECnfcTAnqhR.
-- Next: Windows test, owner acceptance, then immutable checkpoint + GitHub/Drive sync with hashes and evidence.
-- Never overwrite an accepted checkpoint or commit secrets, datasets, virtual environments or machine-local configuration.
+Date: 2026-12-18
+
+- S000 v1.1: frozen (see S001A checkpoint history).
+- S001A foundation: accepted; previous phase branch preserved.
+- S001B-01 HF11-C3: functionally accepted and frozen (owner reports 15/15 Windows physical checks PASS).
+- Visual scores: dark 8/10, light 8/10, scientific graphics 8/10. The 9/10 aspiration remains open.
+- Exact accepted source commit: 0141729aff370cf0a5601a9e4c56c4b18d732b39
+- Exact accepted source tree: 0391d40555009978bcdff685a9eb7d35e27ea379
+- Drive source ZIP: 1CcIcRejsY5aEV_uj_mJ0SvrVP60n5v0- (SHA-256 verified).
+- Drive physical acceptance evidence: 1nPzFN2vNgzxHqfIGxAmOEDzX_ysj70fH (SHA-256 verified).
+- Drive checkpoint manifest: 1t8B1ZhDLdvwsL9EWusqEs9ZlU0XiQC4b (SHA-256 verified).
+- See checkpoint.json for recovery instructions; restore the exact source commit, not this metadata commit, to reproduce the accepted bytes.
+- Next: S001B leakage-safe preprocessing per roadmap. Full product release remains NO-GO.
+- Never overwrite accepted checkpoints or force-push.

@@ -1,0 +1,52 @@
+{
+  "date": "2026-12-18",
+  "phase": "S001B-01",
+  "checkpoint": "HF11-C3",
+  "status": "FUNCTIONALLY_ACCEPTED_FROZEN",
+  "release_status": "NO-GO — full product incomplete",
+  "repository": "umutozdemirgithub/X_Trust_FINAL",
+  "branch": "phase/s001b-01-hf11-c3",
+  "accepted_source_commit": "0141729aff370cf0a5601a9e4c56c4b18d732b39",
+  "accepted_source_tree": "0391d40555009978bcdff685a9eb7d35e27ea379",
+  "parent_checkpoint_commit": "33451ca15469973fc318baab064e58a5617f39cd",
+  "source": {
+    "file": "X_TRUST_S001B_01_HF11_C3_ADVANCED_SCIENTIFIC_VISUALIZATION.zip",
+    "size_bytes": 120772,
+    "sha256": "f81f7ad49d980e7fdef8557507ea5fd9075564e67d0888af2213896ac28cab2a",
+    "drive_id": "1CcIcRejsY5aEV_uj_mJ0SvrVP60n5v0-",
+    "drive_sha256_verified": true,
+    "git_tree_verified_against_zip": true,
+    "file_count": 156
+  },
+  "physical_acceptance": {
+    "passed": 15,
+    "failed": 0,
+    "scores": {
+      "dark": 8,
+      "light": 8,
+      "scientific_charts": 8
+    },
+    "provenance": "owner-reported Windows test result in chat",
+    "evidence_drive_id": "1nPzFN2vNgzxHqfIGxAmOEDzX_ysj70fH",
+    "evidence_sha256": "a34140f771a381bea924548f9c43c262da1582fd1badac2c600eae62f7ce5788",
+    "drive_sha256_verified": true
+  },
+  "local_validation": {
+    "targeted_tests_passed": 24,
+    "qt": "6.8.3",
+    "environment": "Linux offscreen",
+    "qml_demo": "PASS",
+    "scientific_dashboard": "PASS",
+    "advanced_chart": "PASS",
+    "architecture": "PASS"
+  },
+  "limitations": [
+    "Visual score 8/10; target 9/10 not reached",
+    "No new owner Windows log or second physical PC validation",
+    "PNG export only; SVG/PDF and XLSX export deferred",
+    "Chart samples limited to 500, Pearson heatmap limited to six columns",
+    "Not a completed application release"
+  ],
+  "next_phase": "S001B — leakage-safe preprocessing, following approved S000 roadmap; optional visualization/export refinements remain open",
+  "recovery": "Download source ZIP from Drive, verify SHA-256, extract in fresh folder, run INSTALL.bat, TEST_HF11_C3.bat and START_QML.bat. Git source tree is exact; metadata commit is separate. Do not force-push."
+}
