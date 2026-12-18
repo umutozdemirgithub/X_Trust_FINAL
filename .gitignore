@@ -1,0 +1,43 @@
+# Environment / machine-specific
+.venv/
+venv/
+.env
+.env.*
+!.env.example
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage*
+htmlcov/
+dist/
+build/
+*.spec
+*.exe
+*.msi
+*.log
+*.sqlite
+*.sqlite3
+*.db
+*.pkl
+*.joblib
+.DS_Store
+Thumbs.db
+
+# Data and credentials
+data/private/
+datasets/
+secrets/
+credentials/
+*.pem
+*.key
+*.p12
+*.pfx
+*.token
+*.zip
+*.7z
+
+# Local/temporary evidence
+.evidence/
+.validation/
