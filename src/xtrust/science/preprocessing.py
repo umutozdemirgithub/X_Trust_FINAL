@@ -7,10 +7,11 @@ import statistics as st
 from typing import Any
 
 from xtrust.science.statistics import number
+from xtrust.science.advanced_preprocessing import ADVANCED, ORDERED, fit_power, power, knn_fill, ordered_fill
 
 PARTS = ("train", "validation", "test")
 METHODS = {"mean", "median", "mode", "standard", "minmax", "robust", "clip_iqr",
-           "clip_z", "log1p", "ordinal", "onehot", "drop"}
+           "clip_z", "log1p", "ordinal", "onehot", "drop"} | ADVANCED
 MAX_CELLS = 2_000_000
 MAX_COLUMNS = 256
 
@@ -41,7 +42,7 @@ def _key(v):
     return ("n", x) if x is not None else ("s", v.strip())
 
 
-def _split(rows, feature_indices, group, mode, train_pct, val_pct, seed):
+def _split(rows, feature_indices, group, mode, train_pct, val_pct, seed, target):
     n = len(rows)
     if n < 3:
         raise ValueError("At least 3 eligible rows required")
@@ -78,6 +79,26 @@ def _split(rows, feature_indices, group, mode, train_pct, val_pct, seed):
         assigned={i:k for k,part in enumerate(allocation) for i in part}
         if any(len({assigned[i] for i in indices})>1 for indices in groups.values()):
             raise ValueError("Ordered split would separate related rows; change boundaries or use grouped random split")
+    elif mode=="stratified":
+        by_class={}
+        for indices in groups.values():
+            labels={rows[i][1][target] for i in indices}
+            if len(labels)!=1:raise ValueError("Stratification: related group contains mixed target labels")
+            by_class.setdefault(next(iter(labels)),[]).append(indices)
+        if not 2<=len(by_class)<=32:raise ValueError("Stratification requires 2–32 discrete target classes")
+        rng=random.Random(seed)
+        for label,individual in sorted(by_class.items()):
+            if len(individual)<3:raise ValueError("Stratification needs at least three independent groups per class")
+            rng.shuffle(individual)
+            total=sum(map(len,individual))
+            goals=[total*train_pct/100,total*val_pct/100,total*(100-train_pct-val_pct)/100]
+            local=[[],[],[]]
+            for k,indices in enumerate(individual):
+                empty=[j for j,p in enumerate(local) if not p]
+                choice=max(empty,key=lambda j:goals[j]) if len(individual)-k<=len(empty) else max(range(3),key=lambda j:(goals[j]-len(local[j]))/goals[j])
+                local[choice].extend(indices)
+            for j,p in enumerate(local):allocation[j].extend(p)
+        for p in allocation:p.sort()
     else:
         ordered=list(groups.values())
         random.Random(seed).shuffle(ordered)
@@ -101,7 +122,7 @@ def prepare(records, columns, fingerprint, target, group, mode, train_pct, val_p
     ncol=len(columns)
     if not 0<=target<ncol or group not in range(-1,ncol) or group==target:
         raise ValueError("Choose a valid target and optional distinct group column")
-    if mode not in ("random","ordered") or not (1<=train_pct<=98 and 1<=val_pct and train_pct+val_pct<100):
+    if mode not in ("random","ordered","stratified") or not (1<=train_pct<=98 and 1<=val_pct and train_pct+val_pct<100):
         raise ValueError("Invalid split percentages")
     if not 0<=seed<=2147483647 or len(steps)>40:
         raise ValueError("Invalid seed or too many steps (max 40)")
@@ -118,7 +139,19 @@ def prepare(records, columns, fingerprint, target, group, mode, train_pct, val_p
             dropped.add(j);terminal.add(j)
         if method in ("onehot","ordinal"):
             terminal.add(j)
-        normalized.append({"column":j,"method":method})
+        if method in ORDERED and mode!="ordered":
+            raise ValueError("Ordered fill requires ordered split and chronological input")
+        spec={"column":j,"method":method}
+        if method=="knn":
+            predictor=int(step.get("predictor",-1));k=int(step.get("k",5))
+            if predictor in (j,target,group) or predictor not in range(ncol) or predictor in terminal or not 1<=k<=15:
+                raise ValueError("KNN requires a distinct retained numeric predictor (not target/group) and k=1–15")
+            spec.update(predictor=predictor,k=k)
+        if method in ORDERED and group in terminal:
+            raise ValueError("Ordered fill needs the original group column")
+        if group>=0 and j==group and method!="drop":
+            raise ValueError("Group column may only be dropped, never transformed")
+        normalized.append(spec)
     feature_indices=[j for j in range(ncol) if j!=target and j not in dropped]
     if not feature_indices:
         raise ValueError("At least one feature must remain")
@@ -135,7 +168,9 @@ def prepare(records, columns, fingerprint, target, group, mode, train_pct, val_p
             continue
         seen.add(tuple(row))
         eligible.append((index,list(row)))
-    parts,group_count,desired=_split(eligible,feature_indices,group,mode,train_pct,val_pct,seed)
+    parts,group_count,desired=_split(eligible,feature_indices,group,mode,train_pct,val_pct,seed,target)
+    train_original=[row.copy() for _,row in parts["train"]]
+    before_missing={k:sum(not v.strip() for _,row in rows for i,v in enumerate(row) if i!=target) for k,rows in parts.items()}
     # Original column index -> current column positions. Encoded columns are terminal.
     index_map={i:[i] for i in range(ncol)}
     out_columns=columns.copy()
@@ -149,7 +184,17 @@ def prepare(records, columns, fingerprint, target, group, mode, train_pct, val_p
         train=[row[pos] for _,row in parts["train"]]
         fit={"column":columns[j],"method":method,"fit_scope":"train" if method not in ("drop","log1p") else "fixed"}
         changed={key:0 for key in PARTS}
-        if method=="drop":
+        if method=="knn":
+            predictor=step["predictor"]
+            if predictor in dropped or len(index_map[predictor])!=1:
+                raise ValueError("KNN predictor must remain a single retained feature")
+            changed,details=knn_fill(parts,pos,index_map[predictor][0],step["k"],_number_text)
+            fit.update(details,predictor=columns[predictor])
+        elif method in ORDERED:
+            group_pos=index_map[group][0] if group>=0 and index_map[group] else None
+            changed=ordered_fill(parts,pos,group_pos,method,_number_text)
+            fit.update(fit_scope="partition_local",future_values=(method!="ffill"),time_basis="row_order",cross_partition=False)
+        elif method=="drop":
             for key,rows in parts.items():
                 for _,row in rows: row.pop(pos);changed[key]+=1
             out_columns.pop(pos);shift(j,-1);index_map[j]=[]
@@ -220,6 +265,10 @@ def prepare(records, columns, fingerprint, target, group, mode, train_pct, val_p
                         raise ValueError("Non-finite fitted limits")
                     fit.update(lower=lo,upper=hi)
                     transform=lambda v:"" if number(v) is None else _number_text(min(hi,max(lo,number(v))))
+                elif method in ("boxcox","yeojohnson"):
+                    lam=fit_power(xs,method)
+                    fit.update(lambda_value=lam,search="profile likelihood grid [-2,2], step 0.1")
+                    transform=lambda v: "" if number(v) is None else _number_text(power(number(v),lam,method))
                 elif method=="log1p":
                     def transform(v):
                         x=number(v)
@@ -236,15 +285,48 @@ def prepare(records, columns, fingerprint, target, group, mode, train_pct, val_p
     missing={k:sum(not v.strip() for _,row in rows for i,v in enumerate(row) if i!=target_out) for k,rows in parts.items()}
     nonfinite_tokens={"nan","+nan","-nan","inf","+inf","-inf","infinity","+infinity","-infinity"}
     nonfinite={k:sum(v.strip().casefold() in nonfinite_tokens for _,row in rows for i,v in enumerate(row) if i!=target_out) for k,rows in parts.items()}
+    def distribution(values):
+        xs=sorted(x for v in values if (x:=number(v)) is not None)
+        if not xs:return {}
+        lo,hi=xs[0],xs[-1]
+        span=hi-lo
+        if not math.isfinite(span):return {}
+        k=min(16,max(1,math.ceil(math.sqrt(len(xs))))) if span else 1
+        counts=[0]*k
+        for x in xs:counts[min(k-1,int((x-lo)/span*k)) if span else 0]+=1
+        return {"hist":[[lo+span*i/k,n] for i,n in enumerate(counts)],"end":hi,"constant":not bool(span),
+                "box":[[0,v] for v in (lo,quantile(xs,.25),quantile(xs,.5),quantile(xs,.75),hi)],"n":len(xs)}
+    distributions=[]
+    quality=[]
+    for j,name in enumerate(columns):
+        if j==target:continue
+        raw=[row[j] for row in train_original]
+        after=[row[index_map[j][0]] for _,row in parts["train"]] if len(index_map[j])==1 else []
+        if len(quality)<16:quality.append({"column":name,"before":sum(not v.strip() for v in raw),"after":sum(not v.strip() for v in after) if after else None})
+        if len(distributions)<12 and after and any(number(v) is not None for v in raw):
+            before_d,after_d=distribution(raw),distribution(after)
+            if before_d and after_d:distributions.append({"column":name,"before":before_d,"after":after_d})
+    advisor=[]
+    for j,name in enumerate(columns):
+        if j==target or j==group:continue
+        values=[r[j] for r in train_original]
+        finite=sum(number(v) is not None for v in values)
+        blanks=sum(not v.strip() for v in values)
+        if blanks and finite==len(values)-blanks and finite:
+            advisor.append({"column":name,"method":"median","reason":"numeric training values with blank cells","blank_train":blanks})
+        elif blanks and finite==0 and any(v.strip() for v in values):
+            advisor.append({"column":name,"method":"mode","reason":"categorical training values with blank cells","blank_train":blanks})
+    class_counts={k:dict(sorted(Counter(row[target_out] for _,row in rows).items())) for k,rows in parts.items()} if mode=="stratified" else {}
+    retrospective=any(s["method"] in ("bfill","interpolate") for s in normalized)
     manifest={"schema":"xtrust-preprocessing-v1","source_sha256":fingerprint,"target":columns[target],"group_column":columns[group] if group>=0 else None,
               "split_mode":mode,"seed":seed,"requested_percent":[train_pct,val_pct,100-train_pct-val_pct],
               "requested_counts":desired,"counts":{k:len(v) for k,v in parts.items()},"source_rows":len(records),
               "eligible_rows":len(eligible),"removed_exact_duplicates":removed,"deduplicate":bool(dedup),
-              "related_groups":group_count,"cross_partition_raw_groups":0,"fit_scope":"train_only",
+              "related_groups":group_count,"cross_partition_raw_groups":0,"fit_scope":"train_only" if not any(s["method"] in ORDERED for s in normalized) else "train_fit_and_partition_local_ordered",
               "source_columns":columns,"output_columns":out_columns,"target_output_index":target_out,
-              "missing_feature_cells":missing,"nonfinite_feature_tokens":nonfinite,"steps":learned,
+              "missing_feature_cells":missing,"before_missing_feature_cells":before_missing,"advisor_train_only":advisor[:32],"class_counts":class_counts,"retrospective_future_values":retrospective,"pipeline_spec":normalized,"train_distributions":distributions,"train_blank_by_feature":quality,"nonfinite_feature_tokens":nonfinite,"steps":learned,
               "warnings":["Raw retained-feature and optional group isolation only; not a guarantee against all forms of leakage.",
                           "Ordered mode assumes input row order is chronological; timestamps are not verified.",
                           "Numeric transforms treat non-finite or nonnumeric cells as missing; review residual missing counts.",
-                          "Ordinal codes are arbitrary category indices, not measured rank."]}
+                          "Ordinal codes are arbitrary category indices, not measured rank.","Ordered backward fill and interpolation use future values within each partition; retrospective analysis only, not forecasting." ]}
     return Prepared(out_columns,parts,manifest)

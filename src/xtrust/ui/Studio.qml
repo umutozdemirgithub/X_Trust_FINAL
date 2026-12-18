@@ -6,7 +6,7 @@ ApplicationWindow {
     id: win
     visible: true
     width: 1440; height: 900; minimumWidth: 760; minimumHeight: 650
-    title: "X-Trust | Research Studio — S001B-02-A"
+    title: "X-Trust | Research Studio — S001B-02-B"
     property bool dark: true
     property bool turkish: false
     property bool compact: false
@@ -793,7 +793,7 @@ ApplicationWindow {
                     if(index<0)return []
                     return (snapshot.rows||[]).filter(function(r){return String(r[index+1]).trim()!==""&&isFinite(Number(r[index+1]))}).map(function(r){return [Number(r[0]),Number(r[index+1])]})
                 }
-                property var methods: [[ "mean", t("Mean imputation","Ortalama ile doldur")],["median",t("Median imputation","Medyan ile doldur")],["mode",t("Mode (blank cells)","Mod (boş hücreler)")],["standard",t("Standard scaling","Standart ölçekleme")],["minmax","Min–Max"],["robust",t("Robust scaling","Robust ölçekleme")],["clip_iqr",t("IQR clipping","IQR kırpma")],["clip_z",t("Z-score clipping","Z-score kırpma")],["log1p","Log1p"],["ordinal",t("Ordinal encoding","Ordinal kodlama")],["onehot",t("One-hot encoding","One-hot kodlama")],["drop",t("Drop feature","Özelliği çıkar")]]
+                property var methods: [[ "mean", t("Mean imputation","Ortalama ile doldur")],["median",t("Median imputation","Medyan ile doldur")],["mode",t("Mode (blank cells)","Mod (boş hücreler)")],["standard",t("Standard scaling","Standart ölçekleme")],["minmax","Min–Max"],["robust",t("Robust scaling","Robust ölçekleme")],["clip_iqr",t("IQR clipping","IQR kırpma")],["clip_z",t("Z-score clipping","Z-score kırpma")],["log1p","Log1p"],["ordinal",t("Ordinal encoding","Ordinal kodlama")],["onehot",t("One-hot encoding","One-hot kodlama")],["drop",t("Drop feature","Özelliği çıkar")],["knn",t("KNN (one numeric predictor)","KNN (tek sayısal yardımcı) ")],["boxcox","Box-Cox"],["yeojohnson","Yeo-Johnson"],["ffill",t("Forward fill (ordered)","İleri doldurma (sıralı)")],["bfill",t("Backward fill (retrospective)","Geri doldurma (retrospektif)")],["interpolate",t("Linear interpolation (retrospective)","Doğrusal interpolasyon (retrospektif)")]]
                 function markDirty(){dirty=true;feedback=""}
                 function resetDataset(){
                     var fp=p.sha256||""
@@ -804,17 +804,32 @@ ApplicationWindow {
                 function titleFor(method){for(var i=0;i<methods.length;i++)if(methods[i][0]===method)return methods[i][1];return method}
                 function addStep() {
                     if(featureBox.currentIndex<0||methodBox.currentIndex<0)return
-                    steps=steps.concat([{column:featureBox.currentIndex,method:methods[methodBox.currentIndex][0]}]);markDirty()
+                    var step={column:featureBox.currentIndex,method:methods[methodBox.currentIndex][0]}
+                    if(step.method==="knn"){step.predictor=predictorBox.currentIndex;step.k=Number(kBox.currentText)}
+                    steps=steps.concat([step]);markDirty()
                 }
                 function moveStep(i,delta){
                     var j=i+delta;if(j<0||j>=steps.length)return
                     var copy=steps.slice(),value=copy[i];copy[i]=copy[j];copy[j]=value;steps=copy;markDirty()
                 }
                 function removeStep(i){steps=steps.filter(function(v,j){return i!==j});markDirty()}
+                function draft(){
+                    return {schema:"xtrust-pipeline-draft-v1",columns:cols,target:targetBox.currentIndex-1,group:groupBox.currentIndex-1,mode:["random","ordered","stratified"][modeBox.currentIndex],train:Number(trainBox.currentText),validation:Number(valBox.currentText),seed:Number(seedBox.text),dedup:dedupBox.checked,steps:steps}
+                }
+                function restore(){
+                    var d=backend.loadPrepPlan(turkish)
+                    if(d.error){feedback=d.error;return}
+                    if(!d.schema)return
+                    var a=[50,60,70,75,80,85,90].indexOf(d.train),b=[5,10,15,20,25].indexOf(d.validation)
+                    if(a<0||b<0){feedback=t("Unsupported draft ratio in this UI","Taslak oranı bu arayüzde desteklenmiyor");return}
+                    targetBox.currentIndex=d.target+1;groupBox.currentIndex=d.group+1;modeBox.currentIndex=["random","ordered","stratified"].indexOf(d.mode)
+                    trainBox.currentIndex=a;valBox.currentIndex=b;seedBox.text=String(d.seed);dedupBox.checked=d.dedup;steps=d.steps;markDirty()
+                    feedback=t("Draft loaded; rerun to fit on current training data","Taslak yüklendi; mevcut eğitim verisinde yeniden çalıştırın")
+                }
                 function run(){
                     if(targetBox.currentIndex<=0)return
                     feedback="";page=0;dirty=false
-                    backend.runPrep(targetBox.currentIndex-1,groupBox.currentIndex-1,modeBox.currentIndex===0?"random":"ordered",Number(trainBox.currentText),Number(valBox.currentText),Number(seedBox.text),dedupBox.checked,steps)
+                    backend.runPrep(targetBox.currentIndex-1,groupBox.currentIndex-1,["random","ordered","stratified"][modeBox.currentIndex],Number(trainBox.currentText),Number(valBox.currentText),Number(seedBox.text),dedupBox.checked,steps)
                 }
                 Connections { target: win; function onPChanged(){prepPane.resetDataset()} }
                 Connections { target: backend; function onPrepChanged(){if(!backend.prepBusy&&backend.prepError){prepPane.dirty=true}} }
@@ -874,7 +889,7 @@ ApplicationWindow {
                                         ScienceCombo{id:groupBox;objectName:"prepGroup";Layout.fillWidth:true;model:[t("None","Yok")].concat(cols);enabled:!backend.prepBusy;onActivated:prepPane.markDirty()}
                                     }
                                     ColumnLayout{Layout.fillWidth:true;Txt{text:t("Partition method","Bölme yöntemi");color:muted}
-                                        ScienceCombo{id:modeBox;objectName:"prepMode";Layout.fillWidth:true;model:[t("Grouped random (seeded)","Gruplu rastgele (seed)"),t("Ordered by current row order","Mevcut satır sırasına göre")];enabled:!backend.prepBusy;onActivated:prepPane.markDirty()}
+                                        ScienceCombo{id:modeBox;objectName:"prepMode";Layout.fillWidth:true;model:[t("Grouped random (seeded)","Gruplu rastgele (seed)"),t("Ordered by current row order","Mevcut satır sırasına göre"),t("Grouped stratified (classification)","Gruplu tabakalı (sınıflandırma)")];enabled:!backend.prepBusy;onActivated:prepPane.markDirty()}
                                     }
                                     ColumnLayout{Layout.fillWidth:true;Txt{text:t("Random seed","Rastgelelik tohumu");color:muted}
                                         TextField{id:seedBox;objectName:"prepSeed";Layout.fillWidth:true;implicitHeight:40;text:"42";color:ink;enabled:!backend.prepBusy;validator:IntValidator{bottom:0;top:2147483647} onTextEdited:prepPane.markDirty();background:Rectangle{color:bg;border.color:edge;radius:7}}
@@ -902,7 +917,19 @@ ApplicationWindow {
                                 RowLayout{Layout.fillWidth:true
                                     ScienceCombo{id:featureBox;objectName:"prepFeature";model:cols;Layout.fillWidth:true;enabled:!backend.prepBusy}
                                     ScienceCombo{id:methodBox;objectName:"prepMethod";model:prepPane.methods.map(function(m){return m[1]});Layout.fillWidth:true;enabled:!backend.prepBusy}
-                                    Action{objectName:"prepAdd";text:t("＋ Add","＋ Ekle");primary:true;enabled:!backend.prepBusy&&featureBox.currentIndex>=0&&featureBox.currentIndex!==targetBox.currentIndex-1&&prepPane.steps.length<40;onClicked:prepPane.addStep()}
+                                    Action{objectName:"prepAdd";text:t("＋ Add","＋ Ekle");primary:true;enabled:!backend.prepBusy&&featureBox.currentIndex>=0&&featureBox.currentIndex!==targetBox.currentIndex-1&&prepPane.steps.length<40&&(methodBox.currentIndex!==12||(predictorBox.currentIndex!==featureBox.currentIndex&&predictorBox.currentIndex!==targetBox.currentIndex-1&&predictorBox.currentIndex!==groupBox.currentIndex-1));onClicked:prepPane.addStep()}
+                                }
+                                RowLayout{Layout.fillWidth:true;visible:methodBox.currentIndex===12
+                                    Txt{text:t("Numeric predictor","Sayısal yardımcı");color:muted}
+                                    ScienceCombo{id:predictorBox;objectName:"prepPredictor";model:cols;Layout.fillWidth:true}
+                                    Txt{text:"k";color:muted}
+                                    ScienceCombo{id:kBox;objectName:"prepK";model:[1,3,5,7,9,11,15];currentIndex:2;Layout.preferredWidth:90}
+                                }
+                                Txt{visible:methodBox.currentIndex>=15;text:t("Ordered fills stay within each partition and group. Backward fill/interpolation use future values: retrospective only, NOT forecasting.","Sıralı doldurma bölüm ve grup içinde kalır. Geri doldurma/interpolasyon gelecek değer kullanır: yalnızca retrospektif analiz, TAHMİN için değil.");color:hues[2];Layout.fillWidth:true;wrapMode:Text.Wrap}
+                                RowLayout{Layout.fillWidth:true
+                                    Action{objectName:"savePrepDraft";text:t("Save draft JSON","Taslağı JSON kaydet");enabled:!backend.prepBusy&&targetBox.currentIndex>0&&seedBox.acceptableInput;onClicked:prepPane.feedback=backend.savePrepPlan(JSON.stringify(prepPane.draft()),turkish)}
+                                    Action{objectName:"loadPrepDraft";text:t("Load draft JSON","JSON taslak aç");enabled:!backend.prepBusy&&cols.length>1;onClicked:prepPane.restore()}
+                                    Txt{text:t("Refit on current train data","Mevcut eğitimde yeniden fit");color:muted;Layout.fillWidth:true;wrapMode:Text.Wrap}
                                 }
                                 Txt{text:t("Steps execute top to bottom; target is protected. Encoding and removal are terminal for that feature.","İşlemler yukarıdan aşağıya uygulanır; hedef korunur. Kodlama ve çıkarma o özellik için son işlemdir.");color:muted;Layout.fillWidth:true;wrapMode:Text.Wrap}
                             }
@@ -917,7 +944,7 @@ ApplicationWindow {
                                 Repeater{model:prepPane.steps
                                     delegate:Rectangle{required property var modelData;required property int index;Layout.fillWidth:true;implicitHeight:46;color:bg;radius:7;border.color:edge
                                         RowLayout{anchors.fill:parent;anchors.margins:5
-                                            Txt{text:(index+1)+". "+(cols[modelData.column]||"—")+"  ·  "+prepPane.titleFor(modelData.method);Layout.fillWidth:true;elide:Text.ElideRight}
+                                            Txt{text:(index+1)+". "+(cols[modelData.column]||"—")+"  ·  "+prepPane.titleFor(modelData.method)+(modelData.method==="knn"?" · "+cols[modelData.predictor]+" · k="+modelData.k:"");Layout.fillWidth:true;elide:Text.ElideRight}
                                             Action{text:"↑";implicitHeight:32;enabled:!backend.prepBusy&&index>0;onClicked:prepPane.moveStep(index,-1)}
                                             Action{text:"↓";implicitHeight:32;enabled:!backend.prepBusy&&index<prepPane.steps.length-1;onClicked:prepPane.moveStep(index,1)}
                                             Action{text:"×";implicitHeight:32;enabled:!backend.prepBusy;onClicked:prepPane.removeStep(index)}
@@ -978,16 +1005,45 @@ ApplicationWindow {
                             Plot{heading:t("Before · ","Önce · ")+compareFeature.currentText;subtitle:t("Original numeric values · current page only","Orijinal sayısal değerler · yalnızca mevcut sayfa");kind:"scatter";points:prepPane.numericPoints(prepPane.beforePage,compareFeature.currentText);xLabel:t("Source record","Kaynak kayıt");yLabel:compareFeature.currentText}
                             Plot{heading:t("After · ","Sonra · ")+compareFeature.currentText;subtitle:t("Transformed values · current page; removed/encoded features may have no series","Dönüşen değerler · mevcut sayfa; çıkarılan/kodlanan özelliklerde seri olmayabilir");kind:"scatter";points:prepPane.numericPoints(prepPane.afterPage,compareFeature.currentText);xLabel:t("Source record","Kaynak kayıt");yLabel:compareFeature.currentText}
                         }
-                        GridLayout{Layout.fillWidth:true;columns:prepPane.availableWidth>=700?2:1;visible:!!prepPane.summary.target
-                            Plot{heading:t("Actual split counts","Gerçekleşen bölüm sayıları");subtitle:t("Whole groups are never split","Gruplar hiçbir zaman bölünmez");kind:"category";points:[[t("Train","Eğitim"),(prepPane.summary.counts||{}).train||0],[t("Validation","Doğrulama"),(prepPane.summary.counts||{}).validation||0],[t("Test","Test"),(prepPane.summary.counts||{}).test||0]]}
-                            Plot{heading:t("Remaining blank feature cells","Kalan boş özellik hücreleri");subtitle:t("After pipeline · audit only","İşlem sonrası · yalnızca denetim");kind:"category";points:[[t("Train","Eğitim"),(prepPane.summary.missing_feature_cells||{}).train||0],[t("Validation","Doğrulama"),(prepPane.summary.missing_feature_cells||{}).validation||0],[t("Test","Test"),(prepPane.summary.missing_feature_cells||{}).test||0]]}
+                        Card{visible:prepPane.tab===2&&(prepPane.summary.train_distributions||[]).length>0;Layout.fillWidth:true;implicitHeight:distributionLayout.implicitHeight+24
+                            ColumnLayout{id:distributionLayout;anchors.fill:parent;anchors.margins:12;spacing:8
+                                RowLayout{Layout.fillWidth:true
+                                    Txt{text:t("Training distributions · before / after","Eğitim dağılımları · önce / sonra");font.bold:true;Layout.fillWidth:true;wrapMode:Text.Wrap}
+                                    ScienceCombo{id:distFeature;objectName:"prepDistribution";model:(prepPane.summary.train_distributions||[]).map(function(d){return d.column});Layout.preferredWidth:190}
+                                }
+                                property var d:(prepPane.summary.train_distributions||[])[distFeature.currentIndex]||{}
+                                Txt{text:t("Whole training partition · up to 12 numeric retained features · independent scales","Tüm eğitim bölümü · 12'ye kadar korunan sayısal özellik · bağımsız ölçekler");color:muted;Layout.fillWidth:true;wrapMode:Text.Wrap}
+                                GridLayout{Layout.fillWidth:true;columns:prepPane.availableWidth>=700?2:1
+                                    Plot{heading:t("Before histogram","Önce histogram");points:(distributionLayout.d.before||{}).hist||[];histEnd:(distributionLayout.d.before||{}).end||0;histConstant:!!(distributionLayout.d.before||{}).constant;xLabel:distFeature.currentText;yLabel:t("Count","Adet")}
+                                    Plot{heading:t("After histogram","Sonra histogram");points:(distributionLayout.d.after||{}).hist||[];histEnd:(distributionLayout.d.after||{}).end||0;histConstant:!!(distributionLayout.d.after||{}).constant;xLabel:distFeature.currentText;yLabel:t("Count","Adet")}
+                                    Plot{heading:t("Before box plot","Önce kutu grafiği");kind:"box";points:(distributionLayout.d.before||{}).box||[];yLabel:distFeature.currentText}
+                                    Plot{heading:t("After box plot","Sonra kutu grafiği");kind:"box";points:(distributionLayout.d.after||{}).box||[];yLabel:distFeature.currentText}
+                                }
+                            }
                         }
                         Card{visible:prepPane.tab===3&&!!prepPane.summary.target;Layout.fillWidth:true;implicitHeight:auditLayout.implicitHeight+24;border.color:accent
                             ColumnLayout{id:auditLayout;anchors.fill:parent;anchors.margins:12;spacing:8
                                 Txt{text:t("Leakage controls","Veri sızıntısı kontrolleri");font.bold:true;font.pixelSize:17;color:accent}
-                                Txt{text:t("✓ Train-only fitting · protected target · 0 cross-partition raw groups","✓ Yalnızca eğitimde fit · korunan hedef · bölümler arası ham grup çakışması 0");Layout.fillWidth:true;wrapMode:Text.Wrap;color:accent}
+                                Txt{text:(prepPane.summary.fit_scope==="train_only"?t("✓ Train-only fitting","✓ Yalnızca eğitimde fit"):t("✓ Train fit + partition-local ordered operations","✓ Eğitimde fit + bölüm içi sıralı işlemler"))+t(" · protected target · 0 cross-partition raw groups"," · korunan hedef · bölümler arası ham grup çakışması 0");Layout.fillWidth:true;wrapMode:Text.Wrap;color:accent}
                                 Txt{text:t("Raw group isolation is not a guarantee against every form of leakage. Review timestamps, target proxies, identifier columns and domain groups.","Ham grup ayrımı tüm veri sızıntısı türlerini garanti etmez. Zaman damgalarını, hedef vekillerini, kimlik sütunlarını ve alan gruplarını inceleyin.");Layout.fillWidth:true;wrapMode:Text.Wrap;color:muted}
+                                Txt{visible:!!prepPane.summary.retrospective_future_values;text:t("WARNING: future-value fill used. Not valid for forecasting.","UYARI: gelecek değerlerle doldurma kullanıldı. Tahmin için geçerli değildir.");color:hues[2];Layout.fillWidth:true;wrapMode:Text.Wrap;font.bold:true}
+                                Txt{visible:prepPane.summary.split_mode==="stratified";text:t("Actual class counts (groups kept whole)","Gerçekleşen sınıf sayıları (gruplar korunur)")+": "+JSON.stringify(prepPane.summary.class_counts||{},null,2);Layout.fillWidth:true;wrapMode:Text.Wrap;color:muted}
+                                Txt{text:t("Smart Advisor · original training features only","Akıllı Danışman · yalnızca ham eğitim özellikleri");font.bold:true;color:accent;font.pixelSize:17}
+                                Txt{visible:(prepPane.summary.advisor_train_only||[]).length===0;text:t("No blank-cell recommendation under these rules.","Bu kurallara göre boş hücre önerisi yok.");color:muted;Layout.fillWidth:true;wrapMode:Text.Wrap}
+                                Repeater{model:prepPane.summary.advisor_train_only||[]
+                                    delegate:Txt{required property var modelData;Layout.fillWidth:true;wrapMode:Text.Wrap;text:modelData.column+" · "+prepPane.titleFor(modelData.method)+" · "+t("Training blanks: ","Eğitimde boş: ")+modelData.blank_train;color:ink}
+                                }
                                 Action{objectName:"copyPrepManifest";text:t("Copy pipeline manifest","İşlem manifestini kopyala");enabled:!prepPane.dirty;onClicked:prepPane.feedback=backend.copyPrepManifest(turkish)?t("✓ Manifest copied","✓ Manifest kopyalandı"):t("Copy failed","Kopya başarısız")}
+                                Txt{text:t("Training blank-cell counts · first 16 source features","Eğitim boş hücre sayıları · ilk 16 kaynak özellik");font.bold:true;color:accent}
+                                Repeater{model:prepPane.summary.train_blank_by_feature||[]
+                                    delegate:RowLayout{required property var modelData;Layout.fillWidth:true
+                                        Txt{text:modelData.column;Layout.preferredWidth:150;elide:Text.ElideRight}
+                                        Rectangle{Layout.fillWidth:true;implicitHeight:12;radius:4;color:edge
+                                            Rectangle{height:parent.height;width:parent.width*Math.min(1,Number(modelData.before)/Math.max(1,prepPane.summary.counts.train));color:hues[2];radius:4}
+                                        }
+                                        Txt{text:String(modelData.before)+" → "+(modelData.after===null?t("removed/encoded","çıkarıldı/kodlandı"):String(modelData.after));Layout.preferredWidth:155;elide:Text.ElideRight;color:muted}
+                                    }
+                                }
                                 Repeater{model:prepPane.summary.steps||[]
                                     delegate:Card{required property var modelData;Layout.fillWidth:true;implicitHeight:stepAudit.implicitHeight+20
                                         ColumnLayout{id:stepAudit;anchors.fill:parent;anchors.margins:10
@@ -1000,6 +1056,12 @@ ApplicationWindow {
                                 Txt{text:"SHA-256: "+(prepPane.summary.source_sha256||"");Layout.fillWidth:true;wrapMode:Text.Wrap;color:muted;font.pixelSize:12}
                             }
                         }
+                        GridLayout{Layout.fillWidth:true;columns:prepPane.availableWidth>=700?2:1;visible:!!prepPane.summary.target
+                            Plot{heading:t("Actual split counts","Gerçekleşen bölüm sayıları");subtitle:t("Whole groups are never split","Gruplar hiçbir zaman bölünmez");kind:"category";points:[[t("Train","Eğitim"),(prepPane.summary.counts||{}).train||0],[t("Validation","Doğrulama"),(prepPane.summary.counts||{}).validation||0],[t("Test","Test"),(prepPane.summary.counts||{}).test||0]]}
+                            Plot{heading:t("Original blank feature cells","Orijinal boş özellik hücreleri");subtitle:t("Before pipeline · same retained source records","İşlem öncesi · aynı korunan kaynak kayıtları");kind:"category";points:[[t("Train","Eğitim"),(prepPane.summary.before_missing_feature_cells||{}).train||0],[t("Validation","Doğrulama"),(prepPane.summary.before_missing_feature_cells||{}).validation||0],[t("Test","Test"),(prepPane.summary.before_missing_feature_cells||{}).test||0]]}
+                            Plot{heading:t("Remaining blank feature cells","Kalan boş özellik hücreleri");subtitle:t("After pipeline · audit only","İşlem sonrası · yalnızca denetim");kind:"category";points:[[t("Train","Eğitim"),(prepPane.summary.missing_feature_cells||{}).train||0],[t("Validation","Doğrulama"),(prepPane.summary.missing_feature_cells||{}).validation||0],[t("Test","Test"),(prepPane.summary.missing_feature_cells||{}).test||0]]}
+                        }
+
                     }
                 }
             }
@@ -1028,10 +1090,10 @@ ApplicationWindow {
                         }
                     }
                     Item { Layout.fillHeight: true }
-                    Txt { text: "S001B-02-A · AURORA"; color: muted; font.pixelSize: 12 }
+                    Txt { text: "S001B-02-B · AURORA"; color: muted; font.pixelSize: 12 }
                 }
             }
         }
-        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 30; color: panel; Txt { anchors.verticalCenter: parent.verticalCenter; x: 14; text: "●  X-Trust PREMIUM  /  S001B-02-A  /  CPU "+(telemetry.cpu===undefined?"—":telemetry.cpu+"%")+"   RAM "+(telemetry.ram===undefined?"—":telemetry.ram+"%")+"   APP "+(telemetry.app===undefined?"—":telemetry.app+" MiB"); color: muted; font.pixelSize: 12 } }
+        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 30; color: panel; Txt { anchors.verticalCenter: parent.verticalCenter; x: 14; text: "●  X-Trust PREMIUM  /  S001B-02-B  /  CPU "+(telemetry.cpu===undefined?"—":telemetry.cpu+"%")+"   RAM "+(telemetry.ram===undefined?"—":telemetry.ram+"%")+"   APP "+(telemetry.app===undefined?"—":telemetry.app+" MiB"); color: muted; font.pixelSize: 12 } }
     }
 }

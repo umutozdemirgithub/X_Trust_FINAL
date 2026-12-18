@@ -16,7 +16,7 @@ from xtrust.application.scientific import report
 
 
 from xtrust.application.dashboard import dashboard, report_text
-from xtrust.application.preprocessing import prepare, preview as prep_preview, export_bundle
+from xtrust.application.preprocessing import prepare, preview as prep_preview, export_bundle, save_plan, load_plan
 
 
 class ScienceThread(QThread):
@@ -285,6 +285,25 @@ class Bridge(QObject):
         except (OSError,ValueError) as exc:
             return ("Dışa aktarım başarısız: " if turkish else "Export failed: ")+str(exc)
         return "ZIP kaydedildi." if turkish else "ZIP saved."
+
+    @Slot(str,bool,result=str)
+    def savePrepPlan(self,plan,turkish):
+        if not self.explorer or self.prep_worker:return ""
+        path,_=QFileDialog.getSaveFileName(None,"İşlem taslağını kaydet" if turkish else "Save pipeline draft","XTRUST_PIPELINE.json","JSON (*.json)")
+        if not path:return ""
+        try:
+            save_plan(json.loads(plan),self.data["columns"],Path(path))
+            return "Taslak kaydedildi." if turkish else "Draft saved."
+        except (OSError,ValueError,TypeError) as exc:
+            return str(exc)
+
+    @Slot(bool,result='QVariantMap')
+    def loadPrepPlan(self,turkish):
+        if not self.explorer or self.prep_worker:return {}
+        path,_=QFileDialog.getOpenFileName(None,"İşlem taslağını aç" if turkish else "Load pipeline draft","","JSON (*.json)")
+        if not path:return {}
+        try:return load_plan(self.data["columns"],Path(path))
+        except (OSError,ValueError,TypeError) as exc:return {"error":str(exc)}
 
     @Property('QVariantMap', notify=scienceChanged)
     def science(self):
