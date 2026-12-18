@@ -1,0 +1,7 @@
+[project]
+name = 'xtrust'
+version = '1.0.0a1'
+requires-python = '>=3.11,<3.14'
+dependencies = ['PySide6==6.8.3', 'psutil==7.2.2']
+[tool.pytest.ini_options]
+pythonpath = ['src']
