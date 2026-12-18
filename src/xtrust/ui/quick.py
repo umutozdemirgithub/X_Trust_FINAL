@@ -16,7 +16,7 @@ from xtrust.application.scientific import report
 
 
 from xtrust.application.dashboard import dashboard, report_text
-from xtrust.application.model_training import run_experiment, overview, export_experiment, report_text as model_report
+from xtrust.application.model_training import run_experiment, overview, export_experiment, report_text as model_report, model_specs
 from xtrust.application.preprocessing import prepare, preview as prep_preview, export_bundle, save_plan, load_plan, save_fitted, transform_to_csv, plan_validation, export_validation
 
 
@@ -418,6 +418,14 @@ class Bridge(QObject):
     @Property('QVariantList', notify=modelChanged)
     def modelHistory(self):
         return [{k:r[k] for k in ("id","model","task","mode","target","created_utc","elapsed_ms")} for r in self.model_history]
+
+    @Slot(str,result="QVariantList")
+    def modelSpecs(self,task):
+        return model_specs(task)
+
+    @Slot(str,str,str,int,int,int,"QVariantMap",bool)
+    def runModelConfigured(self,task,name,mode,k,seed,gap,params,test_confirmed):
+        self.runModel(task,name,mode,k,seed,gap,dict(params),test_confirmed)
 
     @Slot(str,str,str,int,int,int,float,bool)
     def runModel(self,task,name,mode,k,seed,gap,param,test_confirmed):

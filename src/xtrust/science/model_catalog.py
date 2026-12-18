@@ -1,0 +1,131 @@
+"""Bounded model registry and declarative parameter specification; no executable user input."""
+import math
+
+def numeric(key,label,default,lo,hi,integer=False):
+    return dict(key=key,label=label,default=default,minimum=lo,maximum=hi,kind="integer" if integer else "number")
+
+def choice(key,label,default,values):
+    return dict(key=key,label=label,default=default,kind="choice",choices=list(values))
+
+C=numeric("C","C",1.0,0.000001,1000)
+ALPHA=numeric("alpha","Alpha",1.0,0.000001,1000)
+DEPTH=numeric("max_depth","Max depth / Derinlik",5,1,30,True)
+LEAF=numeric("min_samples_leaf","Min leaf / Yaprak",1,1,100,True)
+EST=numeric("n_estimators","Estimators / Ağaç sayısı",50,1,200,True)
+RATE=numeric("learning_rate","Learning rate / Öğrenme hızı",0.1,0.001,1)
+KERNEL=choice("kernel","Kernel","rbf",["rbf","linear","poly","sigmoid"])
+GAMMA=choice("gamma","Gamma","scale",["scale","auto"])
+GAMMA_VALUE=numeric("gamma_value","Gamma (custom / özel)",0.1,0.000001,1000)
+GAMMA_MODE=choice("gamma_mode","Gamma mode / Gamma modu","scale",["scale","auto","custom"])
+DEGREE=numeric("degree","Degree / Derece",3,1,5,True)
+CLASS_WEIGHT=choice("class_weight","Class weight / Sınıf ağırlığı","none",["none","balanced"])
+
+REG = {
+ "linear":("Linear Regression",[]),
+ "ridge":("Ridge",[ALPHA]),
+ "lasso":("Lasso",[ALPHA]),
+ "elasticnet":("ElasticNet",[ALPHA,numeric("l1_ratio","L1 ratio",.5,.01,1)]),
+ "svr":("Support Vector Regression",[C,KERNEL,GAMMA_MODE,GAMMA_VALUE,DEGREE,numeric("epsilon","Epsilon",.1,0,100)]),
+ "rf":("Random Forest",[EST,DEPTH,LEAF]),
+ "huber":("Huber Regression",[numeric("epsilon","Epsilon",1.35,1.01,5),numeric("alpha","Alpha",.0001,0,100)]),
+ "quantile":("Quantile Regression",[numeric("quantile","Quantile / Kantil",.5,.01,.99),numeric("alpha","Alpha",.01,0,100)]),
+ "tree_reg":("Decision Tree",[DEPTH,LEAF]),
+ "extra":("Extra Trees",[EST,DEPTH,LEAF]),
+ "gboost":("Gradient Boosting",[EST,RATE,DEPTH,LEAF]),
+ "hist":("Histogram Gradient Boosting",[numeric("max_iter","Iterations / İterasyon",100,1,200,True),RATE,DEPTH,numeric("min_samples_leaf","Min leaf / Yaprak",10,1,100,True)]),
+ "ada":("AdaBoost",[EST,RATE,DEPTH]),
+}
+CLS = {
+ "logistic":("Logistic Regression",[C,CLASS_WEIGHT]),
+ "knn":("KNN",[numeric("n_neighbors","k",5,1,50,True),choice("weights","Weights / Ağırlık","uniform",["uniform","distance"])]),
+ "tree":("Decision Tree",[DEPTH,LEAF,CLASS_WEIGHT]),
+ "svm":("Support Vector Machine",[C,KERNEL,GAMMA_MODE,GAMMA_VALUE,DEGREE,CLASS_WEIGHT]),
+ "rf":("Random Forest",[EST,DEPTH,LEAF,CLASS_WEIGHT]),
+ "extra":("Extra Trees",[EST,DEPTH,LEAF,CLASS_WEIGHT]),
+ "gboost":("Gradient Boosting",[EST,RATE,DEPTH,LEAF]),
+ "hist":("Histogram Gradient Boosting",[numeric("max_iter","Iterations / İterasyon",100,1,200,True),RATE,DEPTH,numeric("min_samples_leaf","Min leaf / Yaprak",10,1,100,True),CLASS_WEIGHT]),
+ "ada":("AdaBoost",[EST,RATE,DEPTH]),
+ "gnb":("Gaussian Naive Bayes",[numeric("var_smoothing","Variance smoothing",1e-9,1e-12,.1)]),
+}
+
+def models(task):
+    registry=REG if task=="regression" else CLS if task=="classification" else {}
+    return [dict(key=k,label=label,parameters=fields) for k,(label,fields) in registry.items()]
+
+def configuration(task,name,values):
+    registry=REG if task=="regression" else CLS if task=="classification" else {}
+    if name not in registry:raise ValueError("Unsupported task/model")
+    fields=registry[name][1]
+    if not isinstance(values,dict):
+        # Backward compatible S001B-03-A scalar API.
+        if type(values) not in (int,float) or not math.isfinite(values) or not 0<values<=1000:
+            raise ValueError("Invalid experiment parameter")
+        if name not in ("linear","ridge","lasso","elasticnet","logistic","knn","tree"):
+            raise ValueError("Advanced model requires a parameter map")
+        values={fields[0]["key"]:values} if fields else {}
+    if set(values)-{f["key"] for f in fields}:raise ValueError("Unknown model parameter")
+    result={}
+    for f in fields:
+        v=values.get(f["key"],f["default"])
+        if f["kind"]=="choice":
+            if v not in f["choices"]:raise ValueError("Invalid "+f["key"])
+        else:
+            if type(v) not in (float,int) or not math.isfinite(v) or not f["minimum"]<=v<=f["maximum"]:
+                raise ValueError("Parameter out of range: "+f["key"])
+            if f["kind"]=="integer":
+                if int(v)!=v:raise ValueError("Integer required: "+f["key"])
+                v=int(v)
+            else:v=float(v)
+        result[f["key"]]=v
+    return result
+
+def build(task,name,params,seed,n,features):
+    from sklearn.linear_model import LinearRegression,Ridge,Lasso,ElasticNet,LogisticRegression,HuberRegressor,QuantileRegressor
+    from sklearn.neighbors import KNeighborsClassifier
+    from sklearn.tree import DecisionTreeClassifier,DecisionTreeRegressor
+    from sklearn.svm import SVC,SVR
+    from sklearn.ensemble import (RandomForestClassifier,RandomForestRegressor,ExtraTreesClassifier,ExtraTreesRegressor,
+        GradientBoostingClassifier,GradientBoostingRegressor,HistGradientBoostingClassifier,HistGradientBoostingRegressor,
+        AdaBoostClassifier,AdaBoostRegressor)
+    from sklearn.naive_bayes import GaussianNB
+    p=dict(params);reg=task=="regression"
+    if "class_weight" in p and p["class_weight"]=="none":p["class_weight"]=None
+    if name=="linear":return LinearRegression()
+    if name=="ridge":return Ridge(**p)
+    if name=="lasso":return Lasso(**p,max_iter=5000,random_state=seed)
+    if name=="elasticnet":return ElasticNet(**p,max_iter=5000,random_state=seed)
+    if name=="logistic":return LogisticRegression(**p,max_iter=2000,random_state=seed)
+    if name=="knn":
+        if p["n_neighbors"]>n:raise ValueError("KNN k exceeds fold training rows")
+        return KNeighborsClassifier(**p,n_jobs=1)
+    if name in ("svr","svm"):
+        if n>8000 or n*n>40_000_000:raise ValueError("Kernel SVM budget exceeded: max 6,324 fold training rows")
+        gamma=p.pop("gamma_mode");custom=p.pop("gamma_value");p["gamma"]=custom if gamma=="custom" else gamma
+        return (SVR(**p,max_iter=100000,cache_size=128) if reg else SVC(**p,probability=False,max_iter=100000,cache_size=128,random_state=seed))
+    if name=="huber":return HuberRegressor(**p,max_iter=2000)
+    if name=="quantile":
+        if n>5000 or features>200:raise ValueError("Quantile budget: 5000 fold rows / 200 predictors")
+        return QuantileRegressor(**p,solver="highs")
+    if name in ("tree","tree_reg"):return (DecisionTreeRegressor if reg else DecisionTreeClassifier)(**p,random_state=seed)
+    if name in ("rf","extra","gboost","hist","ada"):
+        work=n*features*p.get("n_estimators",p.get("max_iter",1))
+        if work>100_000_000:raise ValueError("Ensemble work budget exceeded; reduce trees/iterations or predictors")
+        if name=="rf":return (RandomForestRegressor if reg else RandomForestClassifier)(**p,n_jobs=1,random_state=seed)
+        if name=="extra":return (ExtraTreesRegressor if reg else ExtraTreesClassifier)(**p,n_jobs=1,random_state=seed)
+        if name=="gboost":return (GradientBoostingRegressor if reg else GradientBoostingClassifier)(**p,random_state=seed)
+        if name=="hist":return (HistGradientBoostingRegressor if reg else HistGradientBoostingClassifier)(**p,early_stopping=False,random_state=seed)
+        depth=p.pop("max_depth")
+        estimator=(DecisionTreeRegressor if reg else DecisionTreeClassifier)(max_depth=depth,random_state=seed)
+        return (AdaBoostRegressor if reg else AdaBoostClassifier)(**p,estimator=estimator,random_state=seed)
+    if name=="gnb":return GaussianNB(**p)
+    raise ValueError("Unsupported model")
+
+
+def serial_params(model):
+    """Represent nested estimator config without executable objects."""
+    def clean(v):
+        if hasattr(v,"get_params"):return {"estimator":type(v).__name__,"parameters":{k:clean(x) for k,x in v.get_params(deep=False).items()}}
+        if isinstance(v,dict):return {k:clean(x) for k,x in v.items()}
+        if isinstance(v,(list,tuple)):return [clean(x) for x in v]
+        return v
+    return {k:clean(v) for k,v in model.get_params(deep=False).items()}

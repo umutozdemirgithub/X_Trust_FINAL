@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 from zipfile import ZipFile, ZIP_DEFLATED
 from xtrust.science.model_training import run_experiment
+from xtrust.science.model_catalog import models as model_specs
 
 
 def overview(result):
@@ -30,7 +31,7 @@ def export_experiment(result,path:Path):
                 z.writestr("experiment_manifest.json",report_text(result))
                 z.writestr("scientific_charts.json",json.dumps(result["charts"],ensure_ascii=False,allow_nan=False))
                 buf=io.StringIO(newline="")
-                writer=csv.DictWriter(buf,fieldnames=["record","fold","actual","predicted","probability"])
+                writer=csv.DictWriter(buf,fieldnames=["record","fold","actual","predicted","probability","decision_score"])
                 writer.writeheader();writer.writerows(result["predictions"])
                 z.writestr("predictions.csv",buf.getvalue().encode("utf-8-sig"))
         except Exception:

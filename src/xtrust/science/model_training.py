@@ -1,4 +1,4 @@
-"""S001B-03-A: bounded, deterministic supervised experiments. No model deserialization."""
+"""S001B-03-B: bounded, deterministic supervised experiments. No model deserialization."""
 import json
 import math
 import platform
@@ -14,8 +14,9 @@ from xtrust.science.statistics import number
 from xtrust.science.advanced_preprocessing import ORDERED
 from xtrust.science.fitted_pipeline import digest
 
-REGRESSION = ("linear", "ridge", "lasso", "elasticnet")
-CLASSIFICATION = ("logistic", "knn", "tree")
+from xtrust.science.model_catalog import REG, CLS, configuration, build, serial_params
+REGRESSION = tuple(REG)
+CLASSIFICATION = tuple(CLS)
 MODES = ("holdout", "test", "kfold", "stratified", "group", "walk")
 
 
@@ -56,30 +57,12 @@ def _matrix(prepared, part, task):
     return ids,np.asarray(xs,dtype=float),np.asarray(ys),[prepared.columns[j] for j in indices]
 
 
-def _model(task, name, param, seed, n):
-    from sklearn.linear_model import LinearRegression, Ridge, Lasso, ElasticNet, LogisticRegression
-    from sklearn.neighbors import KNeighborsClassifier
-    from sklearn.tree import DecisionTreeClassifier
-    if name=="linear": return LinearRegression()
-    if name=="ridge": return Ridge(alpha=param)
-    if name=="lasso": return Lasso(alpha=param,max_iter=5000,random_state=seed)
-    if name=="elasticnet": return ElasticNet(alpha=param,l1_ratio=.5,max_iter=5000,random_state=seed)
-    if name=="logistic": return LogisticRegression(C=param,max_iter=2000,random_state=seed)
-    if name=="knn":
-        if int(param)!=param or not 1<=param<=min(n,50): raise ValueError("KNN requires integer k <= training rows and <=50")
-        return KNeighborsClassifier(n_neighbors=int(param),n_jobs=1)
-    if name=="tree":
-        if int(param)!=param or not 1<=param<=30: raise ValueError("Tree depth must be an integer 1–30")
-        return DecisionTreeClassifier(max_depth=int(param),random_state=seed)
-    raise ValueError("Unsupported model")
-
-
 def _safe(value):
     x=float(value)
     return x if math.isfinite(x) else None
 
 
-def _metrics(task,y,p,prob,labels,nfeatures):
+def _metrics(task,y,p,prob,labels,nfeatures,score=None,quantile=None):
     import numpy as np
     from scipy.stats import pearsonr, spearmanr
     from sklearn import metrics as m
@@ -95,22 +78,24 @@ def _metrics(task,y,p,prob,labels,nfeatures):
                 "MedAE":_safe(m.median_absolute_error(y,p)),
                 "Huber (δ=1)":_safe(np.mean(np.where(np.abs(e)<=1,.5*e**2,np.abs(e)-.5))),
                 "Pearson":_safe(pearsonr(y,p).statistic) if len(y)>1 and np.ptp(y)>0 and np.ptp(p)>0 else None,
-                "Spearman":_safe(spearmanr(y,p).statistic) if len(y)>1 and np.ptp(y)>0 and np.ptp(p)>0 else None}
+                "Spearman":_safe(spearmanr(y,p).statistic) if len(y)>1 and np.ptp(y)>0 and np.ptp(p)>0 else None,
+                **({"Pinball Loss":_safe(m.mean_pinball_loss(y,p,alpha=quantile))} if quantile is not None else {})}
     pos=labels[1]; binary=(y==pos).astype(int)
     both=len(set(y))==2
-    pr=m.precision_recall_curve(binary,prob) if both else None
+    rank=prob if score is None else score
+    pr=m.precision_recall_curve(binary,rank) if both else None
     return {"Accuracy":_safe(m.accuracy_score(y,p)),
             "Balanced Accuracy":_safe(m.balanced_accuracy_score(y,p)) if both else None,
             "Precision (macro)":_safe(m.precision_score(y,p,labels=labels,average="macro",zero_division=0)),
             "Recall (macro)":_safe(m.recall_score(y,p,labels=labels,average="macro",zero_division=0)),
             **{f"F1 ({a})":_safe(m.f1_score(y,p,labels=labels,average=a,zero_division=0)) for a in ("macro","micro","weighted")},
-            "ROC-AUC":_safe(m.roc_auc_score(binary,prob)) if both else None,
+            "ROC-AUC":_safe(m.roc_auc_score(binary,rank)) if both else None,
             "PR-AUC (trapezoid)":_safe(m.auc(pr[1],pr[0])) if pr is not None else None,
-            "Average Precision":_safe(m.average_precision_score(binary,prob)) if both else None,
+            "Average Precision":_safe(m.average_precision_score(binary,rank)) if both else None,
             "MCC":_safe(m.matthews_corrcoef(y,p)) if both else None,
             "Cohen's Kappa":_safe(m.cohen_kappa_score(y,p,labels=labels)) if both else None,
-            "Log Loss":_safe(m.log_loss(binary,prob,labels=[0,1])),
-            "Brier Score":_safe(m.brier_score_loss(binary,prob))}
+            "Log Loss":_safe(m.log_loss(binary,prob,labels=[0,1])) if prob is not None else None,
+            "Brier Score":_safe(m.brier_score_loss(binary,prob)) if prob is not None else None}
 
 
 def _charts(task, predictions, labels):
@@ -127,7 +112,7 @@ def _charts(task, predictions, labels):
         q=probplot(resid,fit=False) if len(y)>1 else ([],[])
         return {"actual":pairs(y,p),"residual":pairs(p,resid),"identity":[[low,low],[high,high]],
                 "hist":pairs(edges[:-1],counts),"hist_end":float(edges[-1]),"qq":pairs(*q) if len(q[0]) else []}
-    prob=np.asarray([r["probability"] for r in predictions]); binary=(y==labels[1]).astype(int)
+    prob=np.asarray([r["probability"] if "probability" in r else r["decision_score"] for r in predictions]); binary=(y==labels[1]).astype(int)
     cm=m.confusion_matrix(y,p,labels=labels); denom=cm.sum(axis=1,keepdims=True)
     norm=np.divide(cm,denom,out=np.zeros_like(cm,dtype=float),where=denom!=0)
     result={"confusion":cm.tolist(),"normalized":norm.tolist(),"roc":[],"pr":[]}
@@ -144,8 +129,9 @@ def run_experiment(records,prepared,task,name,mode,k,seed,gap,param):
     from threadpoolctl import threadpool_limits
     if task not in ("regression","classification") or name not in (REGRESSION if task=="regression" else CLASSIFICATION):
         raise ValueError("Unsupported task/model")
-    if mode not in MODES or not 2<=k<=10 or not 0<=seed<=2147483647 or not 0<=gap<=1000 or not math.isfinite(param) or not 0<param<=1000:
+    if mode not in MODES or not 2<=k<=10 or not 0<=seed<=2147483647 or not 0<=gap<=1000:
         raise ValueError("Invalid experiment configuration")
+    chosen=configuration(task,name,param)
     m=prepared.manifest
     if mode=="stratified" and task!="classification":raise ValueError("Stratified folds require classification")
     if m["split_mode"] in ("ordered","chronological") and mode not in ("holdout","test","walk"):
@@ -158,11 +144,12 @@ def run_experiment(records,prepared,task,name,mode,k,seed,gap,param):
         raise ValueError("Model stage budget: 30,000 rows / 500,000 raw cells.")
     started=time.perf_counter();proc=psutil.Process();rss0=proc.memory_info().rss;cpu0=proc.cpu_times()
     labels=sorted({str(row[m["target_output_index"]]) for _,row in prepared.partitions["train"]}) if task=="classification" else []
-    if task=="classification" and len(labels)!=2:raise ValueError("Stage A supports exactly two outer-training classes; multiclass/multilabel comes later.")
+    if task=="classification" and len(labels)!=2:raise ValueError("Stage B supports exactly two outer-training classes; multiclass/multilabel comes later.")
     ts=m.get("timestamp_column")
     plan=None if mode in ("holdout","test") else plan_validation(records,prepared,mode,k,seed,m["source_columns"].index(ts) if ts else -1,gap)
     folds=plan["folds"] if plan else [None]
-    predictions=[];summaries=[];notes=[];params={}
+    predictions=[];summaries=[];notes=[];params={};importance=[];
+    quantile=chosen.get("quantile") if name=="quantile" else None
     with threadpool_limits(limits=1):
         for n,fold in enumerate(folds,1):
             fit=refit_fold(records,m,fold) if fold else prepared
@@ -176,28 +163,39 @@ def run_experiment(records,prepared,task,name,mode,k,seed,gap,param):
                 raise ValueError("Missing training class or unknown evaluation class")
             if name=="knn" and len(x)*len(z)*len(features)>30_000_000:
                 raise ValueError("KNN prediction work budget exceeded")
-            model=_model(task,name,param,seed,len(x));params=model.get_params()
+            model=build(task,name,chosen,seed,len(x),len(features));params=serial_params(model)
             tick=time.perf_counter()
             with warnings.catch_warnings(record=True) as ws:
                 warnings.simplefilter("always",ConvergenceWarning)
                 model.fit(x,y)
+                fit_ms=(time.perf_counter()-tick)*1000
+                predict_tick=time.perf_counter()
                 pred=model.predict(z)
-                prob=model.predict_proba(z)[:,list(model.classes_).index(labels[1])] if task=="classification" else None
+                prob=model.predict_proba(z)[:,list(model.classes_).index(labels[1])] if task=="classification" and name!="svm" else None
+                score=model.decision_function(z) if task=="classification" and name=="svm" else None
+                predict_ms=(time.perf_counter()-predict_tick)*1000
             if any(issubclass(w.category,ConvergenceWarning) for w in ws):raise ValueError("Model did not converge; review scaling and parameters")
             notes.extend(str(w.message) for w in ws)
             if task=="regression" and not np.isfinite(pred).all():raise ValueError("Nonfinite predictions")
-            metrics=_metrics(task,a,pred,prob,labels,len(features))
+            if prob is not None and not np.isfinite(prob).all():raise ValueError("Nonfinite probabilities")
+            if score is not None and not np.isfinite(score).all():raise ValueError("Nonfinite decision scores")
+            metrics=_metrics(task,a,pred,prob,labels,len(features),score,quantile)
+            raw_importance=getattr(model,"feature_importances_",None)
+            fold_importance={f:float(v) for f,v in zip(features,raw_importance)} if raw_importance is not None and np.isfinite(raw_importance).all() else {}
+            importance.append(fold_importance)
             summary={"fold":n,"train_count":len(tr),"evaluation_count":len(va),"train_ids":tr,"evaluation_ids":va,
                     "fit_scope":"fold_train_only" if fold else "outer_train_only","metrics":metrics,"features":features,
                     "pipeline_fit_sha256":digest({"steps":[{k:v for k,v in step.items() if k not in ("changed_cells_or_rows","unseen","fallback_counts")} for step in fit.manifest["steps"]],"fit_assets":fit.fit_assets}),
-                    "elapsed_ms":round((time.perf_counter()-tick)*1000,2)}
+                    "elapsed_ms":round((time.perf_counter()-tick)*1000,2),"fit_ms":round(fit_ms,2),"predict_ms":round(predict_ms,2),"native_importance":fold_importance}
             summaries.append(summary)
             for j,i in enumerate(va):
                 predictions.append({"record":i,"fold":n,"actual":a[j].item(),"predicted":pred[j].item(),
-                                    **({"probability":float(prob[j])} if prob is not None else {})})
+                                    **({"probability":float(prob[j])} if prob is not None else {}),
+                                    **({"decision_score":float(score[j])} if score is not None else {})})
     all_y=np.asarray([r["actual"] for r in predictions]);all_p=np.asarray([r["predicted"] for r in predictions])
-    all_prob=np.asarray([r["probability"] for r in predictions]) if task=="classification" else None
-    aggregate=_metrics(task,all_y,all_p,all_prob,labels,len(summaries[0]["features"]))
+    all_prob=np.asarray([r["probability"] for r in predictions]) if task=="classification" and name!="svm" else None
+    all_score=np.asarray([r["decision_score"] for r in predictions]) if name=="svm" else None
+    aggregate=_metrics(task,all_y,all_p,all_prob,labels,len(summaries[0]["features"]),all_score,quantile)
     mean={};sd={}
     for metric in aggregate:
         values=[s["metrics"][metric] for s in summaries if s["metrics"][metric] is not None]
@@ -211,15 +209,28 @@ def run_experiment(records,prepared,task,name,mode,k,seed,gap,param):
         counts=[sum(r[m["target_output_index"]]==label for _,r in prepared.partitions["train"]) for label in labels]
         if min(counts)/sum(counts)<.25:advisor.append("Training class imbalance detected; review class-aware measures.")
     if m["leakage_flags"]:advisor.append("Review unique predictors/identifiers highlighted by the preprocessing auditor.")
+    if name in ("svm","svr","knn","huber","lasso","elasticnet","logistic"):
+        advisor.append("Scale continuous predictors inside each training fold; model fit can be sensitive to feature units.")
+    if name=="svm":advisor.append("SVM uses raw decision scores for ROC/PR; Log Loss and Brier Score are N/A without calibrated probabilities. Fold mean AUC is preferable to pooled AUC when decision score scales differ.")
+    if name=="quantile":advisor.append("Quantile regression estimates conditional quantile, not necessarily the conditional mean. Pinball Loss is scored at the requested quantile.")
+    if name in ("rf","extra","gboost","ada","tree","tree_reg","hist"):
+        advisor.append("Review max depth, leaf size and number of trees/iterations on validation data; larger models may overfit.")
+    common=set.intersection(*(set(d) for d in importance)) if importance else set()
+    ranked=sorted(((f,statistics.mean(d[f] for d in importance)) for f in common),key=lambda p:(-p[1],p[0]))
+    importance_info={"method":"native impurity/ensemble feature_importances_ (descriptive, not causal)","common_features":len(common),"folds":len(summaries),"available":bool(common),"ranked":[list(v) for v in ranked]}
+    charts=_charts(task,predictions,labels)
+    charts["importance"]=[list(v) for v in ranked[:20]]
+    charts["fit_times"]=[[str(f["fold"]),f["fit_ms"]] for f in summaries]
+    charts["predict_times"]=[[str(f["fold"]),f["predict_ms"]] for f in summaries]
     cpu1=proc.cpu_times()
     result={"schema":"xtrust-experiment-v1","id":uuid.uuid4().hex,"created_utc":datetime.now(timezone.utc).isoformat(),
             "source_sha256":m["source_sha256"],"target":m["target"],"task":task,"model":name,"mode":mode,
-            "seed":seed,"parameter":param,"model_params":params,"labels":labels,"positive_label":labels[1] if labels else None,
+            "seed":seed,"parameter":param,"configured_parameters":chosen,"model_label":(REG if task=="regression" else CLS)[name][0],"model_params":params,"labels":labels,"positive_label":labels[1] if labels else None,
             "outer_counts":m["counts"],"outer_test_used":mode=="test","outer_validation_used":mode=="holdout",
             "pipeline_spec":m["pipeline_spec"],"outer_configuration":{key:m[key] for key in ("source_columns","group_column","timestamp_column","split_mode","seed","requested_percent","deduplicate")},
             "cv_k":k if plan else None,"gap":gap if mode=="walk" else 0,
             "folds":summaries,"metrics":aggregate,"fold_mean":mean,"fold_sd":sd,"predictions":predictions,
-            "charts":_charts(task,predictions,labels),"advisor":advisor,"warnings":list(dict.fromkeys(notes)),
+            "charts":charts,"importance":importance_info,"fit_ms":round(sum(f["fit_ms"] for f in summaries),2),"predict_ms":round(sum(f["predict_ms"] for f in summaries),2),"advisor":advisor,"warnings":list(dict.fromkeys(notes)),
             "elapsed_ms":round((time.perf_counter()-started)*1000,2),
             "rss_before_mib":round(rss0/1048576,2),"rss_after_mib":round(proc.memory_info().rss/1048576,2),
             "process_cpu_seconds":round(cpu1.user+cpu1.system-cpu0.user-cpu0.system,3),
@@ -227,6 +238,6 @@ def run_experiment(records,prepared,task,name,mode,k,seed,gap,param):
             "limitations":["Adjusted R² intentionally N/A for out-of-sample evaluation.",
                            "Pooled metrics and fold mean/SD are distinct; fold SD is descriptive, not a confidence interval.",
                            "Binary classification only; positive class is lexicographically second training label.",
-                           "No hyperparameter search, persistent executable model or inference in stage A."]}
+                           "No hyperparameter search, persistent executable model or inference in stage B."]}
     json.dumps(result,allow_nan=False)
     return result
