@@ -41,31 +41,40 @@ def fit_power(xs, kind):
     return best[1]
 
 
-def knn_fill(parts,pos,predictor,k,fmt):
-    """One explicit numeric predictor; sorted training donor values; ties by source record."""
+def fit_knn(parts,pos,predictors,k):
+    """Complete-case train donors, standardized Euclidean distance for multivariate KNN."""
     donors=[]
-    for source,row in parts["train"]:
-        a,b=number(row[predictor]),number(row[pos])
-        if a is not None and b is not None:donors.append((a,source,b))
-    donors.sort()
+    for _,row in parts["train"]:
+        vals=[number(row[j]) for j in predictors]+[number(row[pos])]
+        if all(v is not None for v in vals):donors.append(vals)
     if not donors:raise ValueError("KNN requires finite training donor pairs")
     if len(donors)>50000:raise ValueError("KNN donor limit: 50,000")
+    scales=[(st.pstdev(d[j] for d in donors) or 1.0) if len(predictors)>1 else 1.0 for j in range(len(predictors))]
+    if any(not math.isfinite(v) for v in scales):raise ValueError("Invalid KNN predictor scale")
+    return {"k":k,"donors":donors,"scales":scales,"fallback":st.median(d[-1] for d in donors)}
+
+
+def apply_knn(parts,pos,predictors,model,fmt):
+    donors=model["donors"];scales=model["scales"];k=model["k"]
     missing=sum(number(row[pos]) is None for rows in parts.values() for _,row in rows)
-    if missing*len(donors)>2_000_000:raise ValueError("KNN work budget exceeded (2 million donor comparisons)")
-    fallback=st.median(d[2] for d in donors)
-    changed={key:0 for key in parts}
-    fallbacks={key:0 for key in parts}
+    if missing*len(donors)*len(predictors)>2_000_000:raise ValueError("KNN work budget exceeded (2 million coordinate comparisons)")
+    changed={key:0 for key in parts};fallbacks={key:0 for key in parts}
     for key,rows in parts.items():
         for _,row in rows:
             if number(row[pos]) is not None:continue
-            x=number(row[predictor])
-            if x is None:
-                val=fallback;fallbacks[key]+=1
+            x=[number(row[j]) for j in predictors]
+            if any(v is None for v in x):
+                val=model["fallback"];fallbacks[key]+=1
             else:
-                nearest=sorted(donors,key=lambda d:(abs(d[0]-x),d[1]))[:k]
-                val=st.mean(d[2] for d in nearest)
+                # Stable ties by training record order, no query-to-query learning.
+                nearest=sorted(donors,key=lambda d:math.hypot(*[(a-b)/s for a,b,s in zip(x,d,scales)]))[:k]
+                val=st.mean(d[-1] for d in nearest)
             row[pos]=fmt(val);changed[key]+=1
-    return changed,{"neighbors_requested":k,"donor_count":len(donors),"fallback_median":fallback,"fallback_counts":fallbacks}
+    return changed,{"neighbors_requested":k,"donor_count":len(donors),"fallback_median":model["fallback"],"fallback_counts":fallbacks}
+
+
+def knn_fill(parts,pos,predictor,k,fmt):
+    return apply_knn(parts,pos,[predictor],fit_knn(parts,pos,[predictor],k),fmt)
 
 
 def ordered_fill(parts,pos,group_pos,kind,fmt):

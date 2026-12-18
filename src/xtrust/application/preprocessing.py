@@ -53,8 +53,10 @@ def validate_plan(plan, columns):
     target=integer("target",0,n-1);group=integer("group",-1,n-1)
     train=integer("train",1,98);val=integer("validation",1,98);seed=integer("seed",0,2147483647)
     mode=plan.get("mode")
-    if group==target or train+val>=100 or mode not in ("random","ordered","stratified") or type(plan.get("dedup")) is not bool:
+    if group==target or train+val>=100 or mode not in ("random","ordered","stratified","chronological") or type(plan.get("dedup")) is not bool:
         raise ValueError("Invalid split configuration")
+    timestamp=plan.get("timestamp",-1)
+    if mode=="chronological" and (type(timestamp) is not int or timestamp not in range(n) or timestamp in (target,group)):raise ValueError("Invalid timestamp")
     steps=[]
     for step in plan["steps"]:
         if not isinstance(step,dict) or type(step.get("column")) is not int or step["column"] not in range(n) or step["column"]==target or step.get("method") not in METHODS:
@@ -65,8 +67,14 @@ def validate_plan(plan, columns):
             if type(predictor) is not int or predictor not in range(n) or predictor in (target,group,clean["column"]) or type(k) is not int or not 1<=k<=15:
                 raise ValueError("Invalid KNN draft")
             clean.update(predictor=predictor,k=k)
+            if "predictors" in step:
+                pp=step["predictors"]
+                if not isinstance(pp,list) or not 2<=len(pp)<=4 or any(type(v) is not int or v not in range(n) or v in (target,group,timestamp,clean["column"]) for v in pp) or len(set(pp))!=len(pp) or pp[0]!=predictor:raise ValueError("Invalid multivariate predictors")
+                clean["predictors"]=pp
         steps.append(clean)
-    return {"schema":"xtrust-pipeline-draft-v1","columns":list(columns),"target":target,"group":group,"mode":mode,"train":train,"validation":val,"seed":seed,"dedup":plan["dedup"],"steps":steps}
+    result={"schema":"xtrust-pipeline-draft-v1","columns":list(columns),"target":target,"group":group,"mode":mode,"train":train,"validation":val,"seed":seed,"dedup":plan["dedup"],"steps":steps}
+    if mode=="chronological":result["timestamp"]=timestamp
+    return result
 
 
 def save_plan(plan,columns,path:Path):
@@ -78,3 +86,26 @@ def save_plan(plan,columns,path:Path):
 def load_plan(columns,path:Path):
     if path.stat().st_size>131072:raise ValueError("Draft exceeds 128 KiB")
     return validate_plan(json.loads(path.read_text(encoding="utf-8")),columns)
+
+
+def transform_to_csv(fitted_path, columns, records, destination):
+    from xtrust.science.fitted_pipeline import load_fitted, transform
+    import hashlib
+    destination=Path(destination)
+    if destination.suffix.lower()!=".csv":raise ValueError("CSV extension required")
+    fitted=load_fitted(Path(fitted_path))
+    out,rows=transform(fitted,columns,records)
+    with destination.open("x",encoding="utf-8-sig",newline="") as f:
+        writer=csv.writer(f);writer.writerow(out);writer.writerows(rows)
+    return {"kind":"transform","rows":len(rows),"columns":out,"fitted_sha256":fitted["sha256"],"output_sha256":hashlib.sha256(destination.read_bytes()).hexdigest(),"refit":False}
+
+
+def export_validation(plan,path):
+    path=Path(path)
+    if path.suffix.lower()!=".json":raise ValueError("JSON extension required")
+    with path.open("x",encoding="utf-8") as f:json.dump(plan,f,ensure_ascii=False,indent=2,allow_nan=False)
+
+
+# Application boundary: the UI never imports scientific internals.
+from xtrust.science.fitted_pipeline import save_fitted
+from xtrust.science.validation import plan_validation

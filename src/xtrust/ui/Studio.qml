@@ -6,7 +6,7 @@ ApplicationWindow {
     id: win
     visible: true
     width: 1440; height: 900; minimumWidth: 760; minimumHeight: 650
-    title: "X-Trust | Research Studio — S001B-02-B"
+    title: "X-Trust | Research Studio — S001B-02-C"
     property bool dark: true
     property bool turkish: false
     property bool compact: false
@@ -793,19 +793,19 @@ ApplicationWindow {
                     if(index<0)return []
                     return (snapshot.rows||[]).filter(function(r){return String(r[index+1]).trim()!==""&&isFinite(Number(r[index+1]))}).map(function(r){return [Number(r[0]),Number(r[index+1])]})
                 }
-                property var methods: [[ "mean", t("Mean imputation","Ortalama ile doldur")],["median",t("Median imputation","Medyan ile doldur")],["mode",t("Mode (blank cells)","Mod (boş hücreler)")],["standard",t("Standard scaling","Standart ölçekleme")],["minmax","Min–Max"],["robust",t("Robust scaling","Robust ölçekleme")],["clip_iqr",t("IQR clipping","IQR kırpma")],["clip_z",t("Z-score clipping","Z-score kırpma")],["log1p","Log1p"],["ordinal",t("Ordinal encoding","Ordinal kodlama")],["onehot",t("One-hot encoding","One-hot kodlama")],["drop",t("Drop feature","Özelliği çıkar")],["knn",t("KNN (one numeric predictor)","KNN (tek sayısal yardımcı) ")],["boxcox","Box-Cox"],["yeojohnson","Yeo-Johnson"],["ffill",t("Forward fill (ordered)","İleri doldurma (sıralı)")],["bfill",t("Backward fill (retrospective)","Geri doldurma (retrospektif)")],["interpolate",t("Linear interpolation (retrospective)","Doğrusal interpolasyon (retrospektif)")]]
+                property var methods: [[ "mean", t("Mean imputation","Ortalama ile doldur")],["median",t("Median imputation","Medyan ile doldur")],["mode",t("Mode (blank cells)","Mod (boş hücreler)")],["standard",t("Standard scaling","Standart ölçekleme")],["minmax","Min–Max"],["robust",t("Robust scaling","Robust ölçekleme")],["clip_iqr",t("IQR clipping","IQR kırpma")],["clip_z",t("Z-score clipping","Z-score kırpma")],["log1p","Log1p"],["ordinal",t("Ordinal encoding","Ordinal kodlama")],["onehot",t("One-hot encoding","One-hot kodlama")],["drop",t("Drop feature","Özelliği çıkar")],["knn",t("KNN (numeric predictors)","KNN (sayısal yardımcılar)")],["boxcox","Box-Cox"],["yeojohnson","Yeo-Johnson"],["ffill",t("Forward fill (ordered)","İleri doldurma (sıralı)")],["bfill",t("Backward fill (retrospective)","Geri doldurma (retrospektif)")],["interpolate",t("Linear interpolation (retrospective)","Doğrusal interpolasyon (retrospektif)")]]
                 function markDirty(){dirty=true;feedback=""}
                 function resetDataset(){
                     var fp=p.sha256||""
                     if(fp===fingerprint)return
                     fingerprint=fp;steps=[];page=0;partition="train";before=false;tab=0;dirty=true;feedback=""
-                    targetBox.currentIndex=0;groupBox.currentIndex=0;partitionBox.currentIndex=0
+                    targetBox.currentIndex=0;groupBox.currentIndex=0;partitionBox.currentIndex=0;timestampBox.currentIndex=0
                 }
                 function titleFor(method){for(var i=0;i<methods.length;i++)if(methods[i][0]===method)return methods[i][1];return method}
                 function addStep() {
                     if(featureBox.currentIndex<0||methodBox.currentIndex<0)return
                     var step={column:featureBox.currentIndex,method:methods[methodBox.currentIndex][0]}
-                    if(step.method==="knn"){step.predictor=predictorBox.currentIndex;step.k=Number(kBox.currentText)}
+                    if(step.method==="knn"){step.predictor=predictorBox.currentIndex;step.k=Number(kBox.currentText);if(predictor2.currentIndex>0)step.predictors=[step.predictor,predictor2.currentIndex-1]}
                     steps=steps.concat([step]);markDirty()
                 }
                 function moveStep(i,delta){
@@ -814,7 +814,7 @@ ApplicationWindow {
                 }
                 function removeStep(i){steps=steps.filter(function(v,j){return i!==j});markDirty()}
                 function draft(){
-                    return {schema:"xtrust-pipeline-draft-v1",columns:cols,target:targetBox.currentIndex-1,group:groupBox.currentIndex-1,mode:["random","ordered","stratified"][modeBox.currentIndex],train:Number(trainBox.currentText),validation:Number(valBox.currentText),seed:Number(seedBox.text),dedup:dedupBox.checked,steps:steps}
+                    return {schema:"xtrust-pipeline-draft-v1",columns:cols,target:targetBox.currentIndex-1,group:groupBox.currentIndex-1,mode:["random","ordered","stratified","chronological"][modeBox.currentIndex],train:Number(trainBox.currentText),validation:Number(valBox.currentText),seed:Number(seedBox.text),dedup:dedupBox.checked,steps:steps,timestamp:timestampBox.currentIndex-1}
                 }
                 function restore(){
                     var d=backend.loadPrepPlan(turkish)
@@ -822,14 +822,14 @@ ApplicationWindow {
                     if(!d.schema)return
                     var a=[50,60,70,75,80,85,90].indexOf(d.train),b=[5,10,15,20,25].indexOf(d.validation)
                     if(a<0||b<0){feedback=t("Unsupported draft ratio in this UI","Taslak oranı bu arayüzde desteklenmiyor");return}
-                    targetBox.currentIndex=d.target+1;groupBox.currentIndex=d.group+1;modeBox.currentIndex=["random","ordered","stratified"].indexOf(d.mode)
-                    trainBox.currentIndex=a;valBox.currentIndex=b;seedBox.text=String(d.seed);dedupBox.checked=d.dedup;steps=d.steps;markDirty()
+                    targetBox.currentIndex=d.target+1;groupBox.currentIndex=d.group+1;modeBox.currentIndex=["random","ordered","stratified","chronological"].indexOf(d.mode)
+                    timestampBox.currentIndex=d.timestamp===undefined?0:d.timestamp+1;trainBox.currentIndex=a;valBox.currentIndex=b;seedBox.text=String(d.seed);dedupBox.checked=d.dedup;steps=d.steps;markDirty()
                     feedback=t("Draft loaded; rerun to fit on current training data","Taslak yüklendi; mevcut eğitim verisinde yeniden çalıştırın")
                 }
                 function run(){
                     if(targetBox.currentIndex<=0)return
                     feedback="";page=0;dirty=false
-                    backend.runPrep(targetBox.currentIndex-1,groupBox.currentIndex-1,["random","ordered","stratified"][modeBox.currentIndex],Number(trainBox.currentText),Number(valBox.currentText),Number(seedBox.text),dedupBox.checked,steps)
+                    backend.runPrepC(targetBox.currentIndex-1,groupBox.currentIndex-1,["random","ordered","stratified","chronological"][modeBox.currentIndex],Number(trainBox.currentText),Number(valBox.currentText),Number(seedBox.text),dedupBox.checked,steps,timestampBox.currentIndex-1)
                 }
                 Connections { target: win; function onPChanged(){prepPane.resetDataset()} }
                 Connections { target: backend; function onPrepChanged(){if(!backend.prepBusy&&backend.prepError){prepPane.dirty=true}} }
@@ -871,8 +871,8 @@ ApplicationWindow {
                             ProgressBar{visible:backend.prepBusy;indeterminate:true;Layout.fillWidth:true}
                         }
                     }
-                    GridLayout{Layout.fillWidth:true;columns:prepPane.availableWidth>=650?4:2
-                        Repeater{model:[t("1 · Split","1 · Veri ayrımı"),t("2 · Pipeline","2 · İşlem akışı"),t("3 · Preview","3 · Önizleme"),t("4 · Audit","4 · Denetim")]
+                    GridLayout{Layout.fillWidth:true;columns:prepPane.availableWidth>=850?5:2
+                        Repeater{model:[t("1 · Split","1 · Veri ayrımı"),t("2 · Pipeline","2 · İşlem akışı"),t("3 · Preview","3 · Önizleme"),t("4 · Audit","4 · Denetim"),t("5 · Validation lab","5 · Doğrulama lab.")]
                             delegate:Action{required property int index;required property string modelData;Layout.fillWidth:true;text:modelData;primary:prepPane.tab===index;onClicked:prepPane.tab=index}
                         }
                     }
@@ -889,11 +889,15 @@ ApplicationWindow {
                                         ScienceCombo{id:groupBox;objectName:"prepGroup";Layout.fillWidth:true;model:[t("None","Yok")].concat(cols);enabled:!backend.prepBusy;onActivated:prepPane.markDirty()}
                                     }
                                     ColumnLayout{Layout.fillWidth:true;Txt{text:t("Partition method","Bölme yöntemi");color:muted}
-                                        ScienceCombo{id:modeBox;objectName:"prepMode";Layout.fillWidth:true;model:[t("Grouped random (seeded)","Gruplu rastgele (seed)"),t("Ordered by current row order","Mevcut satır sırasına göre"),t("Grouped stratified (classification)","Gruplu tabakalı (sınıflandırma)")];enabled:!backend.prepBusy;onActivated:prepPane.markDirty()}
+                                        ScienceCombo{id:modeBox;objectName:"prepMode";Layout.fillWidth:true;model:[t("Grouped random (seeded)","Gruplu rastgele (seed)"),t("Ordered by current row order","Mevcut satır sırasına göre"),t("Grouped stratified (classification)","Gruplu tabakalı (sınıflandırma)"),t("Verified chronological (ISO timestamp)","Doğrulanmış kronolojik (ISO zaman)")];enabled:!backend.prepBusy;onActivated:prepPane.markDirty()}
                                     }
                                     ColumnLayout{Layout.fillWidth:true;Txt{text:t("Random seed","Rastgelelik tohumu");color:muted}
                                         TextField{id:seedBox;objectName:"prepSeed";Layout.fillWidth:true;implicitHeight:40;text:"42";color:ink;enabled:!backend.prepBusy;validator:IntValidator{bottom:0;top:2147483647} onTextEdited:prepPane.markDirty();background:Rectangle{color:bg;border.color:edge;radius:7}}
                                     }
+                                }
+                                RowLayout{Layout.fillWidth:true;visible:modeBox.currentIndex===3
+                                    Txt{text:t("Timestamp · ISO-8601 · strictly increasing","Zaman damgası · ISO-8601 · kesin artan");color:muted;Layout.fillWidth:true;wrapMode:Text.Wrap}
+                                    ScienceCombo{id:timestampBox;objectName:"prepTimestamp";model:[t("Select…","Seçin…")].concat(cols);Layout.fillWidth:true;onActivated:prepPane.markDirty();enabled:!backend.prepBusy}
                                 }
                                 RowLayout{Layout.fillWidth:true
                                     ColumnLayout{Layout.fillWidth:true;Txt{text:t("Train %","Eğitim %");color:muted}ScienceCombo{id:trainBox;objectName:"prepTrain";model:[50,60,70,75,80,85,90];currentIndex:2;Layout.fillWidth:true;enabled:!backend.prepBusy;onActivated:prepPane.markDirty()}}
@@ -922,6 +926,7 @@ ApplicationWindow {
                                 RowLayout{Layout.fillWidth:true;visible:methodBox.currentIndex===12
                                     Txt{text:t("Numeric predictor","Sayısal yardımcı");color:muted}
                                     ScienceCombo{id:predictorBox;objectName:"prepPredictor";model:cols;Layout.fillWidth:true}
+                                    ScienceCombo{id:predictor2;objectName:"prepPredictor2";model:[t("Optional second predictor","İsteğe bağlı ikinci yardımcı")].concat(cols);Layout.fillWidth:true}
                                     Txt{text:"k";color:muted}
                                     ScienceCombo{id:kBox;objectName:"prepK";model:[1,3,5,7,9,11,15];currentIndex:2;Layout.preferredWidth:90}
                                 }
@@ -944,10 +949,62 @@ ApplicationWindow {
                                 Repeater{model:prepPane.steps
                                     delegate:Rectangle{required property var modelData;required property int index;Layout.fillWidth:true;implicitHeight:46;color:bg;radius:7;border.color:edge
                                         RowLayout{anchors.fill:parent;anchors.margins:5
-                                            Txt{text:(index+1)+". "+(cols[modelData.column]||"—")+"  ·  "+prepPane.titleFor(modelData.method)+(modelData.method==="knn"?" · "+cols[modelData.predictor]+" · k="+modelData.k:"");Layout.fillWidth:true;elide:Text.ElideRight}
+                                            Txt{text:(index+1)+". "+(cols[modelData.column]||"—")+"  ·  "+prepPane.titleFor(modelData.method)+(modelData.method==="knn"?" · "+(modelData.predictors||[modelData.predictor]).map(function(j){return cols[j]}).join(", ")+" · k="+modelData.k:"");Layout.fillWidth:true;elide:Text.ElideRight}
                                             Action{text:"↑";implicitHeight:32;enabled:!backend.prepBusy&&index>0;onClicked:prepPane.moveStep(index,-1)}
                                             Action{text:"↓";implicitHeight:32;enabled:!backend.prepBusy&&index<prepPane.steps.length-1;onClicked:prepPane.moveStep(index,1)}
                                             Action{text:"×";implicitHeight:32;enabled:!backend.prepBusy;onClicked:prepPane.removeStep(index)}
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    ColumnLayout{Layout.fillWidth:true;visible:prepPane.tab===4
+                        Card{Layout.fillWidth:true;implicitHeight:fittedLab.implicitHeight+28
+                            ColumnLayout{id:fittedLab;anchors.fill:parent;anchors.margins:14;spacing:10
+                                Txt{text:t("Fitted pipeline · transform only","Eğitilmiş pipeline · yalnızca dönüşüm");font.bold:true;font.pixelSize:18;color:accent}
+                                Txt{text:t("Save learned training parameters as checksummed JSON. KNN files contain training donor feature values: keep private. Ordered fills cannot be exported.","Eğitim parametrelerini sağlama toplamlı JSON olarak kaydedin. KNN dosyaları eğitim donör özellik değerlerini içerir: gizli tutun. Sıralı doldurma aktarılamaz.");Layout.fillWidth:true;wrapMode:Text.Wrap;color:muted}
+                                RowLayout{Layout.fillWidth:true
+                                    Action{objectName:"saveFitted";text:t("Save fitted JSON","Eğitilmiş JSON kaydet");primary:true;enabled:!!prepPane.summary.fitted_exportable&&!prepPane.dirty&&!backend.prepBusy&&!backend.scienceBusy;onClicked:backend.saveFitted(turkish)}
+                                    Action{objectName:"applyFitted";text:t("Apply JSON → new CSV","JSON uygula → yeni CSV");enabled:cols.length>0&&!backend.prepBusy&&!backend.scienceBusy&&!backend.busy;onClicked:backend.applyFitted(turkish)}
+                                }
+                                Txt{text:t("Load a new CSV in Data Hub, then apply the saved artifact. Exact ordered schema; target may be omitted. No refit or original-file overwrite.","Veri Merkezi'nde yeni CSV yükleyin, kaydedilmiş modeli uygulayın. Sıralı sütun şeması aynı olmalı; hedef çıkarılabilir. Yeniden fit veya özgün dosyaya yazma yok.");wrapMode:Text.Wrap;Layout.fillWidth:true;color:muted}
+                            }
+                        }
+                        Card{Layout.fillWidth:true;implicitHeight:cvLab.implicitHeight+28
+                            ColumnLayout{id:cvLab;anchors.fill:parent;anchors.margins:14;spacing:10
+                                Txt{text:t("Cross-validation planner","Çapraz doğrulama planlayıcısı");font.bold:true;font.pixelSize:18;color:accent}
+                                Txt{text:t("Raw outer-training records only. This exports indices, not fitted fold models. Each fold must refit preprocessing separately.","Yalnız dış eğitim bölümünün ham kayıtları. Çıktı fold indeksleridir; eğitilmiş fold modeli değildir. Her fold'da ön işleme yeniden fit edilmelidir.");Layout.fillWidth:true;wrapMode:Text.Wrap;color:muted}
+                                GridLayout{Layout.fillWidth:true;columns:prepPane.availableWidth>=700?4:2
+                                    ColumnLayout{Layout.fillWidth:true;Txt{text:t("Method","Yöntem");color:muted}ScienceCombo{id:cvMode;objectName:"cvMode";model:["K-Fold","Stratified K-Fold","Group K-Fold","Walk-forward"];Layout.fillWidth:true}}
+                                    ColumnLayout{Layout.fillWidth:true;Txt{text:"K";color:muted}ScienceCombo{id:cvK;objectName:"cvK";model:[2,3,4,5,6,7,8,9,10];currentIndex:3;Layout.fillWidth:true}}
+                                    ColumnLayout{Layout.fillWidth:true;Txt{text:t("Gap (rows)","Boşluk (satır)");color:muted}ScienceCombo{id:cvGap;objectName:"cvGap";model:[0,1,2,5,10,20];Layout.fillWidth:true;enabled:cvMode.currentIndex===3}}
+                                    ColumnLayout{Layout.fillWidth:true;Txt{text:t("Timestamp","Zaman damgası");color:muted}ScienceCombo{id:cvTime;objectName:"cvTime";model:[t("Select…","Seçin…")].concat(cols);Layout.fillWidth:true;enabled:cvMode.currentIndex===3}}
+                                }
+                                RowLayout{Layout.fillWidth:true
+                                    Action{objectName:"createValidation";primary:true;text:t("Generate folds","Fold üret");enabled:!!prepPane.summary.target&&!prepPane.dirty&&!backend.prepBusy&&!backend.scienceBusy&&seedBox.acceptableInput;onClicked:backend.createValidation(["kfold","stratified","group","walk"][cvMode.currentIndex],Number(cvK.currentText),Number(seedBox.text),cvTime.currentIndex-1,Number(cvGap.currentText))}
+                                    Action{objectName:"exportValidation";text:t("Export last fold plan","Son fold planını aktar");enabled:backend.validationReady&&!backend.prepBusy&&!prepPane.dirty;onClicked:prepPane.feedback=backend.exportValidation(turkish)}
+                                }
+                                Txt{visible:!!prepPane.summary.validation_advice;text:t("Advisor suggestion (review study design): ","Danışman önerisi (araştırma tasarımını kontrol edin): ")+({walk:"Walk-forward",group:"Group K-Fold",stratified:"Stratified K-Fold",kfold:"K-Fold"}[prepPane.summary.validation_advice]||"");color:accent;Layout.fillWidth:true;wrapMode:Text.Wrap}
+                                Txt{text:t("K-Fold also keeps related raw groups together. Walk-forward requires a verified chronological outer split.","K-Fold ilişkili ham kayıtları da birlikte tutar. Walk-forward için doğrulanmış kronolojik dış ayrım gerekir.");Layout.fillWidth:true;wrapMode:Text.Wrap;color:muted}
+                            }
+                        }
+                        Card{Layout.fillWidth:true;visible:Object.keys(backend.labSummary).length>0;implicitHeight:labResult.implicitHeight+24
+                            ColumnLayout{id:labResult;anchors.fill:parent;anchors.margins:12;spacing:8
+                                Txt{text:backend.labSummary.error|| (backend.labSummary.kind==="saved"?t("✓ Fitted JSON saved","✓ Eğitilmiş JSON kaydedildi"):backend.labSummary.kind==="transform"?t("✓ CSV transformed without refit","✓ CSV yeniden fit olmadan dönüştürüldü"):t("Validation plan · indices only","Doğrulama planı · yalnızca indeksler"));Layout.fillWidth:true;wrapMode:Text.Wrap;color:backend.labSummary.error?hues[2]:accent;font.bold:true}
+                                Txt{visible:backend.labSummary.kind==="transform";text:t("Output rows: ","Çıktı satırı: ")+backend.labSummary.rows+" · "+(backend.labSummary.columns||[]).join(", ")+"\nSHA-256: "+backend.labSummary.output_sha256;Layout.fillWidth:true;wrapMode:Text.Wrap;color:muted}
+                                Repeater{model:backend.labSummary.folds||[]
+                                    delegate:Card{required property var modelData;Layout.fillWidth:true;implicitHeight:foldText.implicitHeight+20
+                                        ColumnLayout{id:foldText;anchors.fill:parent;anchors.margins:10;spacing:5
+                                            Txt{text:"Fold "+modelData.fold+"  ·  "+t("Train ","Eğitim ")+modelData.train_count+"  /  "+t("Validation ","Doğrulama ")+modelData.validation_count;color:accent;font.bold:true}
+                                            Rectangle{id:foldTrack;Layout.fillWidth:true;implicitHeight:12;radius:3;color:edge
+                                                property real total:Math.max(1,backend.labSummary.outer_training_rows||modelData.train_count+modelData.validation_count)
+                                                Rectangle{height:parent.height;width:parent.width*modelData.train_count/foldTrack.total;radius:3;color:accent}
+                                                Rectangle{height:parent.height;x:parent.width*(modelData.train_count+(modelData.gap_count||0))/foldTrack.total;width:parent.width*modelData.validation_count/foldTrack.total;radius:3;color:hues[1]}
+                                            }
+                                            Txt{visible:!!modelData.train_end;text:t("Gap: ","Boşluk: ")+(modelData.gap_count||0)+t(" · later rows: "," · sonraki satırlar: ")+(modelData.unused_after||0);color:muted}
+                                            Txt{visible:!!modelData.train_end;text:(modelData.train_end||"")+" → "+(modelData.validation_start||"")+" … "+(modelData.validation_end||"");Layout.fillWidth:true;wrapMode:Text.Wrap;color:muted}
+                                            Txt{visible:!!modelData.validation_class_counts;text:JSON.stringify(modelData.validation_class_counts||{});Layout.fillWidth:true;wrapMode:Text.Wrap;color:muted}
                                         }
                                     }
                                 }
@@ -1028,6 +1085,10 @@ ApplicationWindow {
                                 Txt{text:t("Raw group isolation is not a guarantee against every form of leakage. Review timestamps, target proxies, identifier columns and domain groups.","Ham grup ayrımı tüm veri sızıntısı türlerini garanti etmez. Zaman damgalarını, hedef vekillerini, kimlik sütunlarını ve alan gruplarını inceleyin.");Layout.fillWidth:true;wrapMode:Text.Wrap;color:muted}
                                 Txt{visible:!!prepPane.summary.retrospective_future_values;text:t("WARNING: future-value fill used. Not valid for forecasting.","UYARI: gelecek değerlerle doldurma kullanıldı. Tahmin için geçerli değildir.");color:hues[2];Layout.fillWidth:true;wrapMode:Text.Wrap;font.bold:true}
                                 Txt{visible:prepPane.summary.split_mode==="stratified";text:t("Actual class counts (groups kept whole)","Gerçekleşen sınıf sayıları (gruplar korunur)")+": "+JSON.stringify(prepPane.summary.class_counts||{},null,2);Layout.fillWidth:true;wrapMode:Text.Wrap;color:muted}
+                                Txt{text:t("Leakage risk flags · training only","Sızıntı risk işaretleri · yalnızca eğitim");font.bold:true;color:accent}
+                                Repeater{model:prepPane.summary.leakage_flags||[]
+                                    delegate:Txt{required property var modelData;Layout.fillWidth:true;wrapMode:Text.Wrap;color:hues[2];text:modelData.column+" · "+(modelData.kind==="exact_target_copy"?t("Exact target copy","Hedefin birebir kopyası"):t("Unique values: review identifier/proxy","Tekil değerler: kimlik/vekil kontrolü"))}
+                                }
                                 Txt{text:t("Smart Advisor · original training features only","Akıllı Danışman · yalnızca ham eğitim özellikleri");font.bold:true;color:accent;font.pixelSize:17}
                                 Txt{visible:(prepPane.summary.advisor_train_only||[]).length===0;text:t("No blank-cell recommendation under these rules.","Bu kurallara göre boş hücre önerisi yok.");color:muted;Layout.fillWidth:true;wrapMode:Text.Wrap}
                                 Repeater{model:prepPane.summary.advisor_train_only||[]
@@ -1090,10 +1151,10 @@ ApplicationWindow {
                         }
                     }
                     Item { Layout.fillHeight: true }
-                    Txt { text: "S001B-02-B · AURORA"; color: muted; font.pixelSize: 12 }
+                    Txt { text: "S001B-02-C · AURORA"; color: muted; font.pixelSize: 12 }
                 }
             }
         }
-        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 30; color: panel; Txt { anchors.verticalCenter: parent.verticalCenter; x: 14; text: "●  X-Trust PREMIUM  /  S001B-02-B  /  CPU "+(telemetry.cpu===undefined?"—":telemetry.cpu+"%")+"   RAM "+(telemetry.ram===undefined?"—":telemetry.ram+"%")+"   APP "+(telemetry.app===undefined?"—":telemetry.app+" MiB"); color: muted; font.pixelSize: 12 } }
+        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 30; color: panel; Txt { anchors.verticalCenter: parent.verticalCenter; x: 14; text: "●  X-Trust PREMIUM  /  S001B-02-C  /  CPU "+(telemetry.cpu===undefined?"—":telemetry.cpu+"%")+"   RAM "+(telemetry.ram===undefined?"—":telemetry.ram+"%")+"   APP "+(telemetry.app===undefined?"—":telemetry.app+" MiB"); color: muted; font.pixelSize: 12 } }
     }
 }

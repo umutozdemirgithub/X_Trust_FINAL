@@ -16,7 +16,7 @@ from xtrust.application.scientific import report
 
 
 from xtrust.application.dashboard import dashboard, report_text
-from xtrust.application.preprocessing import prepare, preview as prep_preview, export_bundle, save_plan, load_plan
+from xtrust.application.preprocessing import prepare, preview as prep_preview, export_bundle, save_plan, load_plan, save_fitted, transform_to_csv, plan_validation, export_validation
 
 
 class ScienceThread(QThread):
@@ -49,6 +49,16 @@ class PrepThread(QThread):
             self.failed.emit(str(exc))
 
 
+class LabThread(QThread):
+    ready=Signal(object)
+    failed=Signal(str)
+    def __init__(self,task,args,parent):
+        super().__init__(parent);self.task=task;self.args=args
+    def run(self):
+        try:self.ready.emit(self.task(*self.args))
+        except (ValueError,ArithmeticError,TypeError,KeyError,OSError,IndexError,RecursionError) as exc:self.failed.emit(str(exc))
+
+
 class Bridge(QObject):
     changed = Signal()
     telemetryChanged = Signal()
@@ -60,6 +70,9 @@ class Bridge(QObject):
         self.worker = None
         self.science_worker = None
         self.prep_worker = None
+        self.lab_worker = None
+        self.lab_message = {}
+        self.validation_plan = None
         self.prep_result = None
         self.prep_error = ""
         self.science_data = {}
@@ -137,9 +150,11 @@ class Bridge(QObject):
 
     @Slot(QUrl)
     def load(self, url):
-        if self.running or self.science_worker or self.prep_worker or not url.isLocalFile():
+        if self.running or self.science_worker or self.prep_worker or self.lab_worker or not url.isLocalFile():
             return
         self.data = {}
+        self.lab_message = {}
+        self.validation_plan = None
         self.prep_result = None
         self.prep_error = ""
         self.prepChanged.emit()
@@ -207,7 +222,7 @@ class Bridge(QObject):
 
     @Property(bool, notify=prepChanged)
     def prepBusy(self):
-        return self.prep_worker is not None
+        return self.prep_worker is not None or self.lab_worker is not None
 
     @Property('QVariantMap', notify=prepChanged)
     def prepSummary(self):
@@ -219,11 +234,17 @@ class Bridge(QObject):
 
     @Slot(int, int, str, int, int, int, bool, 'QVariantList')
     def runPrep(self, target, group, mode, train, val, seed, dedup, steps):
-        if self.explorer is None or self.running or self.prep_worker or self.science_worker:
+        self.runPrepC(target,group,mode,train,val,seed,dedup,steps,-1)
+
+    @Slot(int,int,str,int,int,int,bool,'QVariantList',int)
+    def runPrepC(self,target,group,mode,train,val,seed,dedup,steps,timestamp):
+        if self.explorer is None or self.running or self.prep_worker or self.science_worker or self.lab_worker:
             return
         self.prep_result = None
+        self.validation_plan = None
+        self.lab_message = {}
         self.prep_error = ""
-        args = (self.explorer.records, self.data["columns"], self.data["sha256"], target, group, mode, train, val, seed, dedup, [dict(s) for s in steps])
+        args = (self.explorer.records, self.data["columns"], self.data["sha256"], target, group, mode, train, val, seed, dedup, [dict(s) for s in steps],timestamp)
         self.prep_worker = PrepThread(args,self)
         self.prep_worker.ready.connect(self.prep_ready)
         self.prep_worker.failed.connect(self.prep_failed)
@@ -305,6 +326,67 @@ class Bridge(QObject):
         try:return load_plan(self.data["columns"],Path(path))
         except (OSError,ValueError,TypeError) as exc:return {"error":str(exc)}
 
+    @Property('QVariantMap',notify=prepChanged)
+    def labSummary(self):
+        return self.lab_message
+
+    @Property(bool,notify=prepChanged)
+    def validationReady(self):
+        return self.validation_plan is not None
+
+    def _lab_start(self,task,args):
+        if self.running or self.prep_worker or self.science_worker or self.lab_worker:return
+        self.lab_message={}
+        self.lab_worker=LabThread(task,args,self)
+        self.lab_worker.ready.connect(self._lab_ready)
+        self.lab_worker.failed.connect(self._lab_failed)
+        self.lab_worker.finished.connect(self._lab_finished)
+        self.prepChanged.emit();self.lab_worker.start()
+
+    @Slot(object)
+    def _lab_ready(self,result):
+        if result and result.get("schema")=="xtrust-validation-plan-v1":
+            self.validation_plan=result
+            self.lab_message={**result,"folds":[{k:v for k,v in f.items() if k not in ("train_ids","validation_ids")} for f in result["folds"]]}
+        else:self.lab_message=result or {"kind":"saved"}
+        self.prepChanged.emit()
+
+    @Slot(str)
+    def _lab_failed(self,error):
+        self.lab_message={"error":error};self.prepChanged.emit()
+
+    @Slot()
+    def _lab_finished(self):
+        self.lab_worker.deleteLater();self.lab_worker=None;self.prepChanged.emit()
+
+    @Slot(bool)
+    def saveFitted(self,turkish):
+        if not self.prep_result or self.prepBusy or not self.prep_result.manifest.get("fitted_exportable"):return
+        path,_=QFileDialog.getSaveFileName(None,"Eğitilmiş pipeline" if turkish else "Save fitted pipeline","XTRUST_FITTED.json","JSON (*.json)")
+        if path:self._lab_start(save_fitted,(self.prep_result,Path(path)))
+
+    @Slot(bool)
+    def applyFitted(self,turkish):
+        if not self.explorer or self.prepBusy or self.science_worker:return
+        src,_=QFileDialog.getOpenFileName(None,"Eğitilmiş pipeline aç" if turkish else "Open fitted pipeline","","JSON (*.json)")
+        if not src:return
+        dst,_=QFileDialog.getSaveFileName(None,"Yeni CSV kaydet" if turkish else "Save transformed CSV","XTRUST_TRANSFORMED.csv","CSV (*.csv)")
+        if dst:self._lab_start(transform_to_csv,(src,self.data["columns"],self.explorer.records,dst))
+
+    @Slot(str,int,int,int,int)
+    def createValidation(self,mode,k,seed,timestamp,gap):
+        if not self.prep_result or self.prepBusy or self.science_worker:return
+        self.validation_plan=None
+        self._lab_start(plan_validation,(self.explorer.records,self.prep_result,mode,k,seed,timestamp,gap))
+
+    @Slot(bool,result=str)
+    def exportValidation(self,turkish):
+        if not self.validation_plan or self.prepBusy:return ""
+        path,_=QFileDialog.getSaveFileName(None,"Fold planı kaydet" if turkish else "Save fold indices","XTRUST_FOLDS.json","JSON (*.json)")
+        if not path:return ""
+        try:export_validation(self.validation_plan,path);return "JSON kaydedildi." if turkish else "JSON saved."
+        except (OSError,ValueError,TypeError) as exc:return str(exc)
+
     @Property('QVariantMap', notify=scienceChanged)
     def science(self):
         return self.science_data
@@ -319,7 +401,7 @@ class Bridge(QObject):
 
     @Slot(int, int)
     def analyze(self, a, b):
-        if self.explorer is None or self.running or self.science_worker or self.prep_worker:
+        if self.explorer is None or self.running or self.science_worker or self.prep_worker or self.lab_worker:
             return
         self.science_data = {}
         self.science_error = ""
@@ -393,6 +475,8 @@ def main():
         bridge.science_worker.wait()
     if bridge.prep_worker:
         bridge.prep_worker.wait()
+    if bridge.lab_worker:
+        bridge.lab_worker.wait()
     del engine
     return result
 

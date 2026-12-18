@@ -1,13 +1,14 @@
 """Deterministic, read-only preprocessing. Split precedes every fitted operation."""
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import math
 import random
 import statistics as st
 from typing import Any
 
 from xtrust.science.statistics import number
-from xtrust.science.advanced_preprocessing import ADVANCED, ORDERED, fit_power, power, knn_fill, ordered_fill
+from xtrust.science.validation import timestamp_values
+from xtrust.science.advanced_preprocessing import ADVANCED, ORDERED, fit_power, power, fit_knn, apply_knn, ordered_fill
 
 PARTS = ("train", "validation", "test")
 METHODS = {"mean", "median", "mode", "standard", "minmax", "robust", "clip_iqr",
@@ -21,6 +22,7 @@ class Prepared:
     columns: list[str]
     partitions: dict[str, list[tuple[int, list[str]]]]
     manifest: dict[str, Any]
+    fit_assets: dict[int, Any] = field(default_factory=dict, repr=False)
 
 
 def quantile(xs, p):
@@ -74,7 +76,7 @@ def _split(rows, feature_indices, group, mode, train_pct, val_pct, seed, target)
     nval=max(1,min(n-ntrain-1,round(n*val_pct/100)))
     desired = [ntrain,nval,n-ntrain-nval]
     allocation=[[],[],[]]
-    if mode=="ordered":
+    if mode in ("ordered","chronological"):
         allocation=[list(range(ntrain)),list(range(ntrain,ntrain+nval)),list(range(ntrain+nval,n))]
         assigned={i:k for k,part in enumerate(allocation) for i in part}
         if any(len({assigned[i] for i in indices})>1 for indices in groups.values()):
@@ -116,18 +118,23 @@ def _split(rows, feature_indices, group, mode, train_pct, val_pct, seed, target)
     return {key:[rows[i] for i in allocation[j]] for j,key in enumerate(PARTS)},len(groups),desired
 
 
-def prepare(records, columns, fingerprint, target, group, mode, train_pct, val_pct, seed, dedup, steps):
+def prepare(records, columns, fingerprint, target, group, mode, train_pct, val_pct, seed, dedup, steps, timestamp=-1):
     """Target never transformed; group and original retained-feature keys never cross splits."""
     columns=list(columns)
     ncol=len(columns)
     if not 0<=target<ncol or group not in range(-1,ncol) or group==target:
         raise ValueError("Choose a valid target and optional distinct group column")
-    if mode not in ("random","ordered","stratified") or not (1<=train_pct<=98 and 1<=val_pct and train_pct+val_pct<100):
+    if mode not in ("random","ordered","stratified","chronological") or not (1<=train_pct<=98 and 1<=val_pct and train_pct+val_pct<100):
         raise ValueError("Invalid split percentages")
     if not 0<=seed<=2147483647 or len(steps)>40:
         raise ValueError("Invalid seed or too many steps (max 40)")
     if len(records)*ncol>MAX_CELLS:
         raise ValueError("Preprocessing budget exceeded (2 million input cells)")
+    if mode=="chronological":
+        if timestamp not in range(ncol) or timestamp in (target,group):raise ValueError("Select a distinct timestamp column")
+        if any(len(r)!=ncol for r in records):raise ValueError("Invalid record width")
+        timestamp_values(records,timestamp)
+    else:timestamp=-1
     normalized=[]
     terminal=set()
     dropped=set()
@@ -139,20 +146,22 @@ def prepare(records, columns, fingerprint, target, group, mode, train_pct, val_p
             dropped.add(j);terminal.add(j)
         if method in ("onehot","ordinal"):
             terminal.add(j)
-        if method in ORDERED and mode!="ordered":
+        if method in ORDERED and mode not in ("ordered","chronological"):
             raise ValueError("Ordered fill requires ordered split and chronological input")
+        if j==timestamp and method!="drop":raise ValueError("Timestamp may only be dropped")
         spec={"column":j,"method":method}
         if method=="knn":
-            predictor=int(step.get("predictor",-1));k=int(step.get("k",5))
-            if predictor in (j,target,group) or predictor not in range(ncol) or predictor in terminal or not 1<=k<=15:
-                raise ValueError("KNN requires a distinct retained numeric predictor (not target/group) and k=1–15")
-            spec.update(predictor=predictor,k=k)
+            predictors=[int(v) for v in step.get("predictors",[step.get("predictor",-1)])];k=int(step.get("k",5))
+            if not 1<=len(predictors)<=4 or len(set(predictors))!=len(predictors) or any(v in (j,target,group,timestamp) or v not in range(ncol) or v in terminal for v in predictors) or not 1<=k<=15:
+                raise ValueError("KNN requires 1–4 distinct retained numeric predictors (not target/group) and k=1–15")
+            spec.update(predictor=predictors[0],k=k)
+            if len(predictors)>1:spec["predictors"]=predictors
         if method in ORDERED and group in terminal:
             raise ValueError("Ordered fill needs the original group column")
         if group>=0 and j==group and method!="drop":
             raise ValueError("Group column may only be dropped, never transformed")
         normalized.append(spec)
-    feature_indices=[j for j in range(ncol) if j!=target and j not in dropped]
+    feature_indices=[j for j in range(ncol) if j not in (target,timestamp) and j not in dropped]
     if not feature_indices:
         raise ValueError("At least one feature must remain")
     eligible=[]
@@ -175,6 +184,7 @@ def prepare(records, columns, fingerprint, target, group, mode, train_pct, val_p
     index_map={i:[i] for i in range(ncol)}
     out_columns=columns.copy()
     learned=[]
+    fit_assets={}
     def shift(j, delta):
         for k,inds in index_map.items():
             if k!=j:index_map[k]=[i+delta if i>pos else i for i in inds]
@@ -185,11 +195,14 @@ def prepare(records, columns, fingerprint, target, group, mode, train_pct, val_p
         fit={"column":columns[j],"method":method,"fit_scope":"train" if method not in ("drop","log1p") else "fixed"}
         changed={key:0 for key in PARTS}
         if method=="knn":
-            predictor=step["predictor"]
-            if predictor in dropped or len(index_map[predictor])!=1:
-                raise ValueError("KNN predictor must remain a single retained feature")
-            changed,details=knn_fill(parts,pos,index_map[predictor][0],step["k"],_number_text)
-            fit.update(details,predictor=columns[predictor])
+            predictors=step.get("predictors",[step["predictor"]])
+            if any(v in dropped or len(index_map[v])!=1 for v in predictors):
+                raise ValueError("KNN predictors must remain single retained features")
+            indices=[index_map[v][0] for v in predictors]
+            model=fit_knn(parts,pos,indices,step["k"])
+            changed,details=apply_knn(parts,pos,indices,model,_number_text)
+            fit_assets[len(learned)]={**model,"predictors":[columns[v] for v in predictors]}
+            fit.update(details,predictor=columns[predictors[0]],predictors=[columns[v] for v in predictors],scales=model["scales"])
         elif method in ORDERED:
             group_pos=index_map[group][0] if group>=0 and index_map[group] else None
             changed=ordered_fill(parts,pos,group_pos,method,_number_text)
@@ -316,17 +329,26 @@ def prepare(records, columns, fingerprint, target, group, mode, train_pct, val_p
             advisor.append({"column":name,"method":"median","reason":"numeric training values with blank cells","blank_train":blanks})
         elif blanks and finite==0 and any(v.strip() for v in values):
             advisor.append({"column":name,"method":"mode","reason":"categorical training values with blank cells","blank_train":blanks})
+    leakage_flags=[]
+    for j,name in enumerate(columns):
+        if j in (target,group,timestamp) or j in dropped:continue
+        if all(_key(r[j])==_key(r[target]) for r in train_original):
+            leakage_flags.append({"column":name,"kind":"exact_target_copy"})
+        elif len(train_original)>=5 and len({_key(r[j]) for r in train_original})==len(train_original):
+            leakage_flags.append({"column":name,"kind":"unique_feature_review"})
+    labels={r[target] for r in train_original}
+    validation_advice="walk" if mode=="chronological" else "group" if group>=0 else "stratified" if 2<=len(labels)<=32 and all(number(v) is None for v in labels) else "kfold"
     class_counts={k:dict(sorted(Counter(row[target_out] for _,row in rows).items())) for k,rows in parts.items()} if mode=="stratified" else {}
     retrospective=any(s["method"] in ("bfill","interpolate") for s in normalized)
     manifest={"schema":"xtrust-preprocessing-v1","source_sha256":fingerprint,"target":columns[target],"group_column":columns[group] if group>=0 else None,
-              "split_mode":mode,"seed":seed,"requested_percent":[train_pct,val_pct,100-train_pct-val_pct],
+              "split_mode":mode,"timestamp_column":columns[timestamp] if timestamp>=0 else None,"timestamps_verified":timestamp>=0,"seed":seed,"requested_percent":[train_pct,val_pct,100-train_pct-val_pct],
               "requested_counts":desired,"counts":{k:len(v) for k,v in parts.items()},"source_rows":len(records),
               "eligible_rows":len(eligible),"removed_exact_duplicates":removed,"deduplicate":bool(dedup),
               "related_groups":group_count,"cross_partition_raw_groups":0,"fit_scope":"train_only" if not any(s["method"] in ORDERED for s in normalized) else "train_fit_and_partition_local_ordered",
               "source_columns":columns,"output_columns":out_columns,"target_output_index":target_out,
-              "missing_feature_cells":missing,"before_missing_feature_cells":before_missing,"advisor_train_only":advisor[:32],"class_counts":class_counts,"retrospective_future_values":retrospective,"pipeline_spec":normalized,"train_distributions":distributions,"train_blank_by_feature":quality,"nonfinite_feature_tokens":nonfinite,"steps":learned,
+              "missing_feature_cells":missing,"before_missing_feature_cells":before_missing,"advisor_train_only":advisor[:32],"class_counts":class_counts,"retrospective_future_values":retrospective,"fitted_exportable":not any(s["method"] in ORDERED for s in normalized),"pipeline_spec":normalized,"leakage_flags":leakage_flags[:32],"validation_advice":validation_advice,"train_distributions":distributions,"train_blank_by_feature":quality,"nonfinite_feature_tokens":nonfinite,"steps":learned,
               "warnings":["Raw retained-feature and optional group isolation only; not a guarantee against all forms of leakage.",
                           "Ordered mode assumes input row order is chronological; timestamps are not verified.",
                           "Numeric transforms treat non-finite or nonnumeric cells as missing; review residual missing counts.",
                           "Ordinal codes are arbitrary category indices, not measured rank.","Ordered backward fill and interpolation use future values within each partition; retrospective analysis only, not forecasting." ]}
-    return Prepared(out_columns,parts,manifest)
+    return Prepared(out_columns,parts,manifest,fit_assets)
