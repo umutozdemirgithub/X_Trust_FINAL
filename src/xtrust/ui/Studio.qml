@@ -6,7 +6,7 @@ ApplicationWindow {
     id: win
     visible: true
     width: 1440; height: 900; minimumWidth: 760; minimumHeight: 650
-    title: "X-Trust | Research Studio — S001B-03-E02-HF05-CANDIDATE"
+    title: "X-Trust | Research Studio — HF06-G08-CANDIDATE"
     property bool workflowReady: false
     function syncWorkflow(channel, signature) {
         if(workflowReady)backend.updateWorkflow(channel,signature)
@@ -1158,7 +1158,7 @@ ApplicationWindow {
                 onConfigSignatureChanged: {win.syncWorkflow("prep",configSignature);if(testConfirm)testConfirm.checked=false}
                 onValidationSignatureChanged: win.syncWorkflow("validation",validationSignature)
                 // Raw roles are independent of fitted pipeline drop operations.
-                readonly property var rawFeatureIndices: cols.map(function(c,i){return i}).filter(function(i){return eligibleFeature(i)&&excludedFeatures.indexOf(i)<0})
+                readonly property var rawFeatureIndices: { var target=targetBox.currentIndex-1, group=groupBox.currentIndex-1, stamp=timestampBox.currentIndex-1, ident=identifierColumn, excluded=excludedFeatures; return cols.map(function(c,i){return i}).filter(function(i){return i!==target&&i!==group&&i!==stamp&&i!==ident&&excluded.indexOf(i)<0}) }
                 readonly property string roleSignature: JSON.stringify([win.p.sha256||"",targetBox.currentIndex-1,rawFeatureIndices,timestampBox.currentIndex-1,groupBox.currentIndex-1,identifierColumn])
                 function publishRoles() {
                     if(win.workflowReady)backend.publishDataRoles(win.p.sha256||"",targetBox.currentIndex-1,rawFeatureIndices,timestampBox.currentIndex-1,groupBox.currentIndex-1,identifierColumn)
@@ -1265,7 +1265,7 @@ ApplicationWindow {
                 }
                 function run(){
                     if(targetBox.currentIndex<=0||!selectionValid()||(modeBox.currentIndex===3&&timestampBox.currentIndex===0))return
-                    feedback="";page=0;if(testConfirm)testConfirm.checked=false;win.syncWorkflow("prep",configSignature)
+                    feedback="";page=0;if(testConfirm)testConfirm.checked=false;publishRoles();win.syncWorkflow("prep",configSignature)
                     backend.runPrepRoles(targetBox.currentIndex-1,groupBox.currentIndex-1,["random","ordered","stratified","chronological"][modeBox.currentIndex],Number(trainBox.currentText),Number(valBox.currentText),Number(seedBox.text),dedupBox.checked,effectiveSteps(),timestampBox.currentIndex-1,effectiveExcluded(),identifierColumn)
                 }
                 Connections { target: win; function onPChanged(){prepPane.resetDataset()} }
@@ -1631,11 +1631,11 @@ ApplicationWindow {
                         }
                         Card{visible:prepPane.tab===2&&!prepPane.dirty&&(prepPane.summary.encoding_graphics||[]).length>0;Layout.fillWidth:true;implicitHeight:encodingCharts.implicitHeight+24
                             ColumnLayout{id:encodingCharts;anchors.fill:parent;anchors.margins:12;spacing:8
-                                property var data:prepPane.summary.encoding_graphics||[]
-                                property var selected:data[encodingFeature.currentIndex]||{}
+                                property var chartData:prepPane.summary.encoding_graphics||[]
+                                property var selected:chartData[encodingFeature.currentIndex]||{}
                                 property real maxCount:Math.max.apply(null,[1].concat(selected.before||[],selected.after||[]))
                                 Txt{text:t("Encoding / scaling distributions","Kodlama / ölçekleme dağılımları");font.bold:true;color:accent}
-                                ScienceCombo{id:encodingFeature;Layout.fillWidth:true;model:encodingCharts.data.map(function(d){return d.column})}
+                                ScienceCombo{id:encodingFeature;Layout.fillWidth:true;model:encodingCharts.chartData.map(function(d){return d.column})}
                                 Txt{Layout.fillWidth:true;wrapMode:Text.Wrap;text:t("Training pairs: ","Eğitim çiftleri: ")+(encodingCharts.selected.paired||0)+t(" · excluded: "," · hariç: ")+(encodingCharts.selected.excluded||0)}
                                 GridLayout{Layout.fillWidth:true;columns:prepPane.availableWidth>=700?2:1
                                     Plot{sourceChannel:"prep";heading:t("Before histogram","Önce histogram");kind:"category";sharedYMax:encodingCharts.maxCount;points:(encodingCharts.selected.before||[]).map(function(n,i){return [Number(encodingCharts.selected.edges[i]).toPrecision(4),n]})}
@@ -1716,6 +1716,7 @@ ApplicationWindow {
                 onTabChanged: if (contentItem) contentItem.contentY=0
                 property var d:backend.modelSummary
                 property var charts:modelPane.d.charts||({})
+                readonly property real imbalanceAxisMax: Math.max.apply(null,[1].concat((charts.imbalance_before||[]).map(function(v){return v[1]}),(charts.imbalance_after||[]).map(function(v){return v[1]})))
                 property var metadata:backend.prepSummary
                 property var fittedFeatures: (metadata.output_columns||[]).filter(function(c,i){return i!==metadata.target_output_index && c!==metadata.group_column && c!==metadata.timestamp_column})
                 property string notice:""
@@ -1744,7 +1745,7 @@ ApplicationWindow {
                 property var comparisonModels: []
                 property var comparisonMetrics: []
                 property var comparisonParams: ({})
-                readonly property string comparisonSignature: JSON.stringify([win.p.sha256||"",taskKey,comparisonModels,comparisonMetrics,comparisonParams,validationMode.currentIndex,foldCount.currentIndex,modelSeed.text,gapCount.currentIndex,featureEnabled.checked,featureDraft.text,featureApproval])
+                readonly property string comparisonSignature: JSON.stringify([win.p.sha256||"",taskKey,comparisonModels,comparisonMetrics,comparisonParams,validationMode.currentIndex,foldCount.currentIndex,modelSeed.text,gapCount.currentIndex,featureEnabled.checked,featureDraft.text,featureApproval,imbalanceMethod.currentIndex,(imbalanceK.currentIndex+1)])
                 onComparisonSignatureChanged: win.syncWorkflow("comparison",comparisonSignature)
                 readonly property bool comparisonStale: win.workflow.comparison==="STALE"
                 readonly property string multiSignature: JSON.stringify([win.p.sha256||"",prepPane.multiRoleRevision,prepPane.identifierColumn,groupBox.currentIndex,timestampBox.currentIndex,modeBox.currentIndex,multiTask.currentIndex,multiAlgorithm.currentText])
@@ -1752,7 +1753,7 @@ ApplicationWindow {
 
                 function comparisonValue(key,f){var p=comparisonParams[key]||{};return p[f.key]===undefined?f.default:p[f.key]}
                 function setComparisonValue(key,f,v){var next=Object.assign({},comparisonParams);var p=Object.assign({},next[key]||{});p[f.key]=v;next[key]=p;comparisonParams=next}
-                function comparisonConfig(){return comparisonModels.map(function(key){var spec=catalog.find(function(m){return m.key===key});var p={};spec.parameters.forEach(function(f){var v=comparisonValue(key,f);p[f.key]=f.kind==="choice"?v:Number(v)});return {name:key,params:p}})}
+                function comparisonConfig(){return comparisonModels.map(function(key){var spec=catalog.find(function(m){return m.key===key});var p={};spec.parameters.forEach(function(f){var v=comparisonValue(key,f);p[f.key]=f.kind==="choice"?v:Number(v)});if(modelPane.imbalanceActive)p.imbalance=modelPane.imbalanceConfig();return {name:key,params:p}})}
                 function comparisonValid(){return comparisonModels.every(function(key){var spec=catalog.find(function(m){return m.key===key});return spec&&spec.parameters.every(function(f){var v=comparisonValue(key,f);return f.kind==="choice"?f.choices.indexOf(v)>=0:String(v).trim()!==""&&isFinite(Number(v))&&Number(v)>=f.minimum&&Number(v)<=f.maximum&&(f.kind!=="integer"||Math.floor(Number(v))===Number(v))})})}
                 function toggleChoice(items,key,checked){return checked?items.concat([key]):items.filter(function(x){return x!==key})}
                 property var modeKeys:["holdout","kfold","stratified","group","walk","test","stratified_group","sliding","monte_carlo","loo","repeated","nested"]
@@ -1775,17 +1776,22 @@ ApplicationWindow {
                 readonly property bool featureCvSupported: [1,2,3,4,6,7].indexOf(validationMode.currentIndex)>=0
                 readonly property string featureContext: JSON.stringify([win.p.sha256||"",backend.approvedProtocolId,backend.pipelineStatus,prepPane.dirty])
                 onFeatureContextChanged: featureApproval=""
-                readonly property string runSignature: JSON.stringify([win.p.sha256||"",taskKey,modelKey,fields.map(function(f){return [f.key,valueFor(f)]}),validationMode.currentIndex,foldCount.currentIndex,modelSeed.text,gapCount.currentIndex,featureEnabled.checked,featureDraft.text,featureApproval])
+                readonly property string runSignature: JSON.stringify([win.p.sha256||"",taskKey,modelKey,fields.map(function(f){return [f.key,valueFor(f)]}),validationMode.currentIndex,foldCount.currentIndex,modelSeed.text,gapCount.currentIndex,featureEnabled.checked,featureDraft.text,featureApproval,imbalanceMethod.currentIndex,(imbalanceK.currentIndex+1)])
                 readonly property bool resultStale: win.workflow.model==="STALE"
                 onRunSignatureChanged: {
                     if(testConfirm)testConfirm.checked=false
                     win.syncWorkflow("model",runSignature)
                 }
+                readonly property var imbalanceKeys: ["none","random_over","random_under","smote","smotenc","adasyn","class_weight"]
+                readonly property bool imbalanceActive: taskKey==="classification" && imbalanceMethod.currentIndex>0
+                function imbalanceConfig(){return {method:imbalanceKeys[imbalanceMethod.currentIndex],k_neighbors:(imbalanceK.currentIndex+1)}}
+                readonly property bool imbalanceValid: !imbalanceActive || (!featureEnabled.checked && validationMode.currentIndex!==11 && (compareMode.checked?comparisonModels.indexOf("dnn")<0:modelKey!=="dnn") && (imbalanceMethod.currentIndex===6 || ([3,4,6,7].indexOf(validationMode.currentIndex)<0 && !metadata.group_column && !metadata.timestamp_column && ["ordered","chronological"].indexOf(metadata.split_mode)<0)) && (imbalanceMethod.currentIndex!==6 || (compareMode.checked?comparisonModels.indexOf("knn")<0:modelKey!=="knn")))
                 function run(){
                     notice=""
                     win.syncWorkflow("model",runSignature)
                     var cfg={}
                     for(var i=0;i<fields.length;i++){var f=fields[i];cfg[f.key]=f.kind==="choice"?valueFor(f):Number(valueFor(f))}
+                    if(imbalanceActive)cfg.imbalance=imbalanceConfig()
                     if(featureEnabled.checked){
                         if(!featureApproval || !featureCvSupported)return
                         backend.runFeatureModelConfigured(taskKey,modelKey,modeKeys[validationMode.currentIndex],Number(foldCount.currentText),Number(modelSeed.text),(validationMode.currentIndex===4||validationMode.currentIndex===7)?Number(gapCount.currentText):0,cfg,testConfirm.checked,featureDraft.text,featureApproval)
@@ -2028,13 +2034,24 @@ ApplicationWindow {
                                     ScienceCombo{id:gapCount;objectName:"modelGap";model:[0,1,2,3,5,10,20,50];Layout.fillWidth:true;enabled:!backend.modelBusy}
                                 }
                             }
+                            ColumnLayout{Layout.fillWidth:true;visible:modelPane.taskKey==="classification"
+                                Txt{text:t("Imbalanced data · training only","Dengesiz veri · yalnızca eğitim");font.bold:true;color:accent}
+                                ScienceCombo{id:imbalanceMethod;objectName:"imbalanceMethod";Layout.fillWidth:true;enabled:!backend.modelBusy&&!backend.comparisonBusy;model:[t("None (baseline)","Yok (referans)"),t("Random oversampling","Rastgele artırma"),t("Random undersampling","Rastgele azaltma"),"SMOTE","SMOTENC","ADASYN",t("Balanced class weights","Dengeli sınıf ağırlığı")]}
+                                RowLayout{visible:imbalanceMethod.currentIndex>=3&&imbalanceMethod.currentIndex<=5
+                                    Txt{text:t("Neighbors (k)","Komşu sayısı (k)")}
+                                    ScienceCombo{id:imbalanceK;objectName:"imbalanceNeighbors";model:[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20];currentIndex:4;Layout.preferredWidth:115;enabled:!backend.modelBusy&&!backend.comparisonBusy}
+                                }
+                                Txt{Layout.fillWidth:true;wrapMode:Text.Wrap;color:muted;text:t("Sampling is applied after fold-local preprocessing, exclusively to training rows. SMOTENC requires ordinal-encoded categories and continuous features. No group/time resampling.","Örnekleme fold bazlı ön işleme sonrasında yalnızca eğitim satırlarına uygulanır. SMOTENC için ordinal kodlanmış kategoriler ve sürekli özellikler gerekir. Grup/zaman örneklemesi kapalıdır.")}
+                                Txt{visible:imputationMode.currentIndex===1;Layout.fillWidth:true;wrapMode:Text.Wrap;color:muted;text:t("Smart Advisor: compare an untreated baseline with class weights first; assess macro-F1, MCC and minority recall on unchanged evaluation rows.","Akıllı Danışman: önce referans ile sınıf ağırlıklarını karşılaştırın; değişmeyen değerlendirme satırlarında makro-F1, MCC ve azınlık recall değerlerini inceleyin.")}
+                                Txt{visible:!modelPane.imbalanceValid;Layout.fillWidth:true;wrapMode:Text.Wrap;color:hues[2];text:t("Incompatible imbalance method, model or validation protocol.","Dengesizlik yöntemi, model veya doğrulama protokolü uyumsuz.")}
+                            }
                             ThemeCheck{id:featureEnabled;objectName:"featureEngineeringEnabled";text:t("Feature engineering (expert)","Özellik mühendisliği (uzman)");enabled:!backend.modelBusy&&!backend.comparisonBusy;onCheckedChanged:modelPane.featureApproval=""}
-                            TextArea{id:featureDraft;objectName:"featureEngineeringDraft";visible:featureEnabled.checked;Layout.fillWidth:true;Layout.preferredHeight:100;enabled:!backend.modelBusy&&!backend.comparisonBusy;color:ink;wrapMode:TextEdit.Wrap;text:'[{"kind":"polynomial","degree":2}]';background:Rectangle{color:bg;border.color:edge;radius:7};onTextChanged:modelPane.featureApproval=""}
+                            TextArea{id:featureDraft;objectName:"featureEngineeringDraft";visible:featureEnabled.checked;Layout.fillWidth:true;Layout.preferredHeight:100;enabled:!backend.modelBusy&&!backend.comparisonBusy;color:ink;wrapMode:TextEdit.Wrap;text:'[{"kind":"polynomial","degree":2}]';background:Rectangle{color:bg;border.color:edge;radius:7} onTextChanged:modelPane.featureApproval=""}
                             Action{visible:featureEnabled.checked;Layout.fillWidth:true;text:t("Approve feature draft","Özellik taslağını onayla");enabled:backend.pipelineStatus==="APPROVED"&&!!backend.approvedProtocolId&&!prepPane.dirty&&!backend.modelBusy&&!backend.comparisonBusy&&modelPane.featureCvSupported;onClicked:modelPane.featureApproval=backend.approveFeatureDraft(featureDraft.text)}
                             Txt{visible:featureEnabled.checked;Layout.fillWidth:true;wrapMode:Text.Wrap;text:!modelPane.featureCvSupported?t("Supported CV required","Desteklenen CV gerekli"):modelPane.featureApproval?t("Draft approved","Taslak onaylandı"):t("Approval required","Onay gerekli")}
                             ColumnLayout{visible:compareMode.checked;Layout.fillWidth:true
                                 Txt{Layout.fillWidth:true;wrapMode:Text.Wrap;color:muted;text:t("Independent test is locked during comparison.","Karşılaştırmada bağımsız test kilitlidir.")}
-                                Action{objectName:"runComparison";Layout.fillWidth:true;primary:true;text:t("Train & compare","Eğit ve karşılaştır");enabled:backend.pipelineStatus==="APPROVED"&&!!backend.approvedProtocolId&&!!modelPane.metadata.target&&!prepPane.dirty&&!backend.prepBusy&&!backend.busy&&!backend.scienceBusy&&modelSeed.acceptableInput&&validationMode.currentIndex!==5&&validationMode.currentIndex!==11&&modelPane.comparisonModels.length>0&&modelPane.comparisonMetrics.length>0&&modelPane.comparisonValid()&&(!featureEnabled.checked||(!!modelPane.featureApproval&&modelPane.featureCvSupported));onClicked:{win.syncWorkflow("comparison",modelPane.comparisonSignature);if(featureEnabled.checked)backend.runFeatureComparison(modelPane.taskKey,modelPane.comparisonConfig(),modelPane.comparisonMetrics,modelPane.modeKeys[validationMode.currentIndex],Number(foldCount.currentText),Number(modelSeed.text),(validationMode.currentIndex===4||validationMode.currentIndex===7)?Number(gapCount.currentText):0,featureDraft.text,modelPane.featureApproval);else backend.runComparison(modelPane.taskKey,modelPane.comparisonConfig(),modelPane.comparisonMetrics,modelPane.modeKeys[validationMode.currentIndex],Number(foldCount.currentText),Number(modelSeed.text),(validationMode.currentIndex===4||validationMode.currentIndex===7)?Number(gapCount.currentText):0)}}
+                                Action{objectName:"runComparison";Layout.fillWidth:true;primary:true;text:t("Train & compare","Eğit ve karşılaştır");enabled:backend.pipelineStatus==="APPROVED"&&!!backend.approvedProtocolId&&!!modelPane.metadata.target&&!prepPane.dirty&&!backend.prepBusy&&!backend.busy&&!backend.scienceBusy&&modelSeed.acceptableInput&&validationMode.currentIndex!==5&&validationMode.currentIndex!==11&&modelPane.comparisonModels.length>0&&modelPane.comparisonMetrics.length>0&&modelPane.comparisonValid()&&modelPane.imbalanceValid&&(!featureEnabled.checked||(!!modelPane.featureApproval&&modelPane.featureCvSupported));onClicked:{win.syncWorkflow("comparison",modelPane.comparisonSignature);if(featureEnabled.checked)backend.runFeatureComparison(modelPane.taskKey,modelPane.comparisonConfig(),modelPane.comparisonMetrics,modelPane.modeKeys[validationMode.currentIndex],Number(foldCount.currentText),Number(modelSeed.text),(validationMode.currentIndex===4||validationMode.currentIndex===7)?Number(gapCount.currentText):0,featureDraft.text,modelPane.featureApproval);else backend.runComparison(modelPane.taskKey,modelPane.comparisonConfig(),modelPane.comparisonMetrics,modelPane.modeKeys[validationMode.currentIndex],Number(foldCount.currentText),Number(modelSeed.text),(validationMode.currentIndex===4||validationMode.currentIndex===7)?Number(gapCount.currentText):0)}}
                                 ProgressBar{visible:backend.comparisonBusy;from:0;to:Math.max(1,backend.comparisonProgress.total||1);value:backend.comparisonProgress.done||0;Layout.fillWidth:true}
                                 RowLayout{visible:backend.comparisonBusy;Layout.fillWidth:true
                                     Txt{Layout.fillWidth:true;text:(backend.comparisonProgress.done||0)+" / "+(backend.comparisonProgress.total||0)+"  "+(backend.comparisonProgress.model||"")}
@@ -2047,7 +2064,7 @@ ApplicationWindow {
                             ColumnLayout{visible:!compareMode.checked;Layout.fillWidth:true
                             ThemeCheck{id:testConfirm;objectName:"modelTestConfirm";visible:validationMode.currentIndex===5;text:t("Final evaluation only – I will not tune on test scores","Yalnız final değerlendirme – test skoruyla ayar yapmayacağım");enabled:!backend.modelBusy}
                             Txt{Layout.fillWidth:true;wrapMode:Text.Wrap;color:muted;text:t("CV refits the entire stateless preprocessing recipe in each raw outer-training fold. Group and timestamp columns excluded from predictors. Numeric regression / binary and multiclass classification.","CV, her ham dış eğitim fold'unda stateless ön işleme tarifini yeniden fit eder. Grup ve zaman sütunları tahmin edici değildir. Sayısal regresyon / ikili ve çok sınıflı sınıflandırma.")}
-                            Action{objectName:"runModel";primary:true;Layout.fillWidth:true;text:t("▶ Train and evaluate","▶ Eğit ve değerlendir");enabled:backend.pipelineStatus==="APPROVED"&&!!backend.approvedProtocolId&&!!modelPane.metadata.target&&!prepPane.dirty&&!backend.prepBusy&&!backend.scienceBusy&&!backend.busy&&modelSeed.acceptableInput&&modelPane.validParameters()&&(validationMode.currentIndex!==5||testConfirm.checked)&&(!featureEnabled.checked||(!!modelPane.featureApproval&&modelPane.featureCvSupported));onClicked:modelPane.run()}
+                            Action{objectName:"runModel";primary:true;Layout.fillWidth:true;text:t("▶ Train and evaluate","▶ Eğit ve değerlendir");enabled:backend.pipelineStatus==="APPROVED"&&!!backend.approvedProtocolId&&!!modelPane.metadata.target&&!prepPane.dirty&&!backend.prepBusy&&!backend.scienceBusy&&!backend.busy&&modelSeed.acceptableInput&&modelPane.validParameters()&&modelPane.imbalanceValid&&(validationMode.currentIndex!==5||testConfirm.checked)&&(!featureEnabled.checked||(!!modelPane.featureApproval&&modelPane.featureCvSupported));onClicked:modelPane.run()}
                             }
                         }
                     }
@@ -2193,6 +2210,9 @@ ApplicationWindow {
                         }
                     }
                     GridLayout{visible:modelPane.tab===3&&!!modelPane.d.id;Layout.fillWidth:true;columns:modelPane.availableWidth>=700?2:1
+                        Plot{sourceChannel:"model";heading:t("Training class counts before","Eğitim sınıf sayıları · önce");visible:(modelPane.charts.imbalance_before||[]).length>0;kind:"category";sharedYMax:modelPane.imbalanceAxisMax;points:modelPane.charts.imbalance_before||[];subtitle:t("Fold · class","Fold · sınıf")}
+                        Plot{sourceChannel:"model";heading:t("Training class counts after","Eğitim sınıf sayıları · sonra");visible:(modelPane.charts.imbalance_after||[]).length>0;kind:"category";sharedYMax:modelPane.imbalanceAxisMax;points:modelPane.charts.imbalance_after||[];subtitle:t("Fold · class","Fold · sınıf")}
+                        Plot{sourceChannel:"model";heading:t("Evaluation recall by class","Değerlendirme · sınıf bazlı recall");visible:(modelPane.charts.class_recall||[]).length>0;kind:"category";categoryUnit:"Recall (0–1)";sharedYMax:1;points:modelPane.charts.class_recall||[]}
                         Plot{sourceChannel:"model";heading:t("Native feature importance (top 20)","Model özellik önemi (ilk 20)");visible:(modelPane.charts.importance||[]).length>0;kind:"category";categoryUnit:t("Importance","Önem");Layout.preferredHeight:expanded?650:Math.max(350,(points.length||0)*23+90);points:modelPane.charts.importance||[];subtitle:(modelPane.d.importance||{}).method||""}
                         Plot{sourceChannel:"model";objectName:"boostingLossPlot";heading:t("Model training loss","Model eğitim kaybı");visible:(modelPane.charts.training_loss||[]).length>0;kind:"line";points:modelPane.charts.training_loss||[];xLabel:t("Iteration","İterasyon");yLabel:t("Training objective","Eğitim kaybı");subtitle:t("Mean over folds · training data only · not a validation curve","Fold ortalaması · sadece eğitim verisi · doğrulama eğrisi değildir")}
                         Plot{sourceChannel:"model";objectName:"dnnValidationLossPlot";heading:t("DNN internal validation loss","DNN iç doğrulama kaybı");visible:(modelPane.charts.validation_loss||[]).length>0;kind:"line";points:modelPane.charts.validation_loss||[];xLabel:t("Epoch","Epoch");yLabel:t("Loss","Kayıp");subtitle:t("Internal split after outer preprocessing · not outer test","Dış ön işleme sonrası iç bölme · dış test değildir")}
@@ -2318,10 +2338,10 @@ ApplicationWindow {
                         }
                     }
                     Item { Layout.fillHeight: true }
-                    Txt { text: "S001B-03-E02-HF05-CANDIDATE · AURORA"; color: muted; font.pixelSize: 12 }
+                    Txt { text: "HF06-G08-CANDIDATE · AURORA"; color: muted; font.pixelSize: 12 }
                 }
             }
         }
-        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 30; color: panel; Txt { anchors.verticalCenter: parent.verticalCenter; x: 14; text: "●  X-Trust PREMIUM  /  S001B-03-E02-HF05-CANDIDATE  /  CPU "+(telemetry.cpu===undefined?"—":telemetry.cpu+"%")+"   RAM "+(telemetry.ram===undefined?"—":telemetry.ram+"%")+"   APP "+(telemetry.app===undefined?"—":telemetry.app+" MiB"); color: muted; font.pixelSize: 12 } }
+        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 30; color: panel; Txt { anchors.verticalCenter: parent.verticalCenter; x: 14; text: "●  X-Trust PREMIUM  /  HF06-G08-CANDIDATE  /  CPU "+(telemetry.cpu===undefined?"—":telemetry.cpu+"%")+"   RAM "+(telemetry.ram===undefined?"—":telemetry.ram+"%")+"   APP "+(telemetry.app===undefined?"—":telemetry.app+" MiB"); color: muted; font.pixelSize: 12 } }
     }
 }

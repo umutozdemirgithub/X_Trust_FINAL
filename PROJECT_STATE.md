@@ -8,3 +8,8 @@
 E01-HF02 physical acceptance reported PASS by the user; E02-HF03 combo checks PASS; HF04 evidence/patch chain preceded HF05.
 HF05 incorporates separate Data Roles / Model Selection / Training, workflow freshness and reporting traceability.
 HF05 is a Windows acceptance candidate, not a frozen checkpoint. Source-side checks described in E02_HF05_STATUS.md; Windows full automation and physical acceptance pending.
+
+## Current development checkpoint: HF06-G08-CANDIDATE (2026-12-20)
+G07 HF09M verified baseline (HEAD 521a55b7b17ebcc9648c925f5d0dcc6fe317eb33). G08 reconstructed from that baseline; no prior G08 source was recovered.
+G08 backend and Linux offscreen QML gates passed; Windows 3.11.9/EXE and physical acceptance remain pending. See HF06_G08_DEVELOPMENT_REPORT.md and evidence/HF06_G08_*.
+Next development phase: G09 Time-Series Preprocessing, only after preserving this candidate. Do not mark HF06 physically accepted.

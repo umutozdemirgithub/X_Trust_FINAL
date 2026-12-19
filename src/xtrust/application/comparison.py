@@ -4,7 +4,7 @@ from xtrust.application.comparison_statistics import describe, radar_scores
 
 METRICS = {
     'regression': ('MAE','MSE','RMSE','R²','MAPE (%)','SMAPE (%)','MedAE','Pearson','Spearman','fit_ms','predict_ms'),
-    'classification': ('Accuracy','Balanced Accuracy','Precision (macro)','Recall (macro)','F1 (macro)','F1 (micro)','F1 (weighted)','ROC-AUC','Average Precision','MCC','Log Loss','fit_ms','predict_ms'),
+    'classification': ('Accuracy','Balanced Accuracy','Precision (macro)','Recall (macro)','F1 (macro)','F1 (micro)','F1 (weighted)','ROC-AUC','Average Precision','MCC','G-Mean','Log Loss','fit_ms','predict_ms'),
 }
 
 def compare(records, prepared, task, models, metrics, mode, k, seed, gap, progress=None, cancelled=None, protocol=None, *, feature_context=None):

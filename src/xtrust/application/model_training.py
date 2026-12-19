@@ -81,6 +81,10 @@ def run_selected_experiment(records, prepared, roles, registry, protocol, task, 
         return run_experiment(records, prepared, task, name, mode, k, seed, gap, parameters, protocol)
     if mode not in ("kfold", "stratified", "group", "stratified_group", "walk", "sliding"):
         raise ValueError("Feature training requires supported cross-validation")
+    from xtrust.science.imbalance import split_parameters
+    if split_parameters(parameters)[1]["method"] != "none":
+        raise ValueError("Imbalance processing with approved feature engineering is not yet supported")
+    parameters, _ = split_parameters(parameters)
     steps = json.loads(feature_steps_json)
     if not isinstance(steps, list) or not steps:
         raise ValueError("Nonempty feature draft required")

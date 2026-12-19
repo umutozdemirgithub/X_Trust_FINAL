@@ -14,6 +14,7 @@ from xtrust.science.validation import plan_validation
 from xtrust.science.statistics import number
 from xtrust.science.advanced_preprocessing import ORDERED
 from xtrust.science.fitted_pipeline import digest
+from xtrust.science.imbalance import (split_parameters, validate_context, categorical_indices, fit_imbalance_fold, weight_kwargs, imbalance_diagnostics, advice)
 
 from xtrust.science.model_catalog import REG, CLS, BOOSTING, configuration, build, serial_params
 REGRESSION = tuple(REG)
@@ -100,7 +101,7 @@ def _metrics(task,y,p,prob,labels,nfeatures,score=None,quantile=None):
                 **({"Pinball Loss":_safe(m.mean_pinball_loss(y,p,alpha=quantile))} if quantile is not None else {})}
     if len(labels)>2:
         from xtrust.science.multiclass_metrics import evaluate
-        return evaluate(y,p,labels,prob)["metrics"]
+        return {**evaluate(y,p,labels,prob)["metrics"], **imbalance_diagnostics(y,p,labels)["metrics"]}
     pos=labels[1]; binary=(y==pos).astype(int)
     both=len(set(y))==2
     rank=prob if score is None else score
@@ -114,6 +115,7 @@ def _metrics(task,y,p,prob,labels,nfeatures,score=None,quantile=None):
             "PR-AUC (trapezoid)":_safe(m.auc(pr[1],pr[0])) if pr is not None else None,
             "Average Precision":_safe(m.average_precision_score(binary,rank)) if both else None,
             "MCC":_safe(m.matthews_corrcoef(y,p)) if both else None,
+            "G-Mean":imbalance_diagnostics(y,p,labels)["metrics"]["G-Mean"],
             "Cohen's Kappa":_safe(m.cohen_kappa_score(y,p,labels=labels)) if both else None,
             "Log Loss":_safe(m.log_loss(binary,prob,labels=[0,1])) if prob is not None else None,
             "Brier Score":_safe(m.brier_score_loss(binary,prob)) if prob is not None else None}
@@ -158,8 +160,10 @@ def run_experiment(records,prepared,task,name,mode,k,seed,gap,param,protocol=Non
     if mode not in MODES or not 2<=k<=10 or not 0<=seed<=2147483647 or not 0<=gap<=1000:
         raise ValueError("Invalid experiment configuration")
     if mode=="nested" and protocol is None: raise ValueError("Nested CV requires locked protocol")
-    chosen=configuration(task,name,param)
+    model_param, imbalance=split_parameters(param)
+    chosen=configuration(task,name,model_param)
     m=prepared.manifest
+    validate_context(imbalance,task,name,mode,m,chosen)
     if mode in ("stratified", "stratified_group") and task!="classification":raise ValueError("Stratified folds require classification")
     if m["split_mode"] in ("ordered","chronological") and mode not in ("holdout","test","walk","sliding"):
         raise ValueError("Chronological/ordered data requires holdout or verified walk-forward")
@@ -257,7 +261,13 @@ def run_experiment(records,prepared,task,name,mode,k,seed,gap,param,protocol=Non
                 z=vx[ei]; a=vy[ei]; tr=ti+valid_ids
                 inner_split=(np.arange(len(ti)),np.arange(len(ti),len(tr)))
                 if any(s["kind"]=="exact_target_copy" for s in fit.manifest["leakage_flags"]): raise ValueError("Inner target copy detected")
+            imbalance_audit=None; weights=None
+            if task=="classification" and imbalance["method"]!="none":
+                categorical=categorical_indices(features,fit.manifest,x,imbalance["method"])
+                sampled=fit_imbalance_fold(x,y,tr,imbalance,seed=seed,categorical=categorical)
+                x,y,weights,imbalance_audit=sampled.x,sampled.y,sampled.weights,sampled.audit
             model=build(task,name,chosen,seed,len(x),len(features),len(labels));params=serial_params(model)
+            fit_kwargs=weight_kwargs(model,weights)
             tick=time.perf_counter()
             with warnings.catch_warnings(record=True) as ws:
                 warnings.simplefilter("always",ConvergenceWarning)
@@ -267,7 +277,7 @@ def run_experiment(records,prepared,task,name,mode,k,seed,gap,param,protocol=Non
                 train_x,eval_x=x,z
                 history={}
                 if name=="xgb":
-                    model.fit(train_x,encoded,eval_set=[(train_x,encoded)],verbose=False)
+                    model.fit(train_x,encoded,eval_set=[(train_x,encoded)],verbose=False,**({"sample_weight_eval_set":[weights]} if weights is not None else {}),**fit_kwargs)
                     history=model.evals_result()["validation_0"]
                 elif name=="lgbm":
                     import pandas as pd
@@ -276,15 +286,15 @@ def run_experiment(records,prepared,task,name,mode,k,seed,gap,param,protocol=Non
                     train_x=pd.DataFrame(x,columns=names);eval_x=pd.DataFrame(z,columns=names)
                     model.fit(train_x,encoded,eval_set=[(train_x,encoded)],eval_names=["train"],
                               eval_metric="rmse" if task=="regression" else ("multi_logloss" if multi else "binary_logloss"),
-                              callbacks=[log_evaluation(0)])
+                              callbacks=[log_evaluation(0)],**({"eval_sample_weight":[weights]} if weights is not None else {}),**fit_kwargs)
                     history=model.evals_result_["train"]
                 elif name=="cat":
-                    model.fit(train_x,encoded)
+                    model.fit(train_x,encoded,**fit_kwargs)
                     history=model.get_evals_result()["learn"]
                 elif name=="dnn":
                     model.fit(train_x,encoded,chronological=chronological,split=inner_split)
                 else:
-                    model.fit(train_x,encoded)
+                    model.fit(train_x,encoded,**fit_kwargs)
                 fit_ms=(time.perf_counter()-tick)*1000
                 predict_tick=time.perf_counter()
                 pred=np.asarray(model.predict(eval_x)).reshape(-1)
@@ -309,6 +319,8 @@ def run_experiment(records,prepared,task,name,mode,k,seed,gap,param,protocol=Non
                     "fold_provenance":fit.manifest.get("fold_provenance"),
                     "pipeline_fit_sha256":digest({"steps":[{k:v for k,v in step.items() if k not in ("changed_cells_or_rows","unseen","fallback_counts")} for step in fit.manifest["steps"]],"fit_assets":fit.fit_assets}),
                     "elapsed_ms":round((time.perf_counter()-tick)*1000,2),"fit_ms":round(fit_ms,2),"predict_ms":round(predict_ms,2),"native_importance":fold_importance}
+            if imbalance_audit is not None: summary["imbalance"]=imbalance_audit
+            if task=="classification": summary["class_diagnostics"]=imbalance_diagnostics(a,pred,labels)
             if name=="dnn":
                 summary["training_loss"]={"metric":"DNN train loss (scaled MSE or cross entropy)","scope":"fold_train_only" if fold else "outer_train_only","values":model.loss_curve_}
                 summary["internal_validation"]={"scope":"inner_train_only_preprocessing","chronological":chronological,"train_ids":[tr[i] for i in model.internal_train_indices_],"validation_ids":[tr[i] for i in model.internal_validation_indices_],"best_epoch":getattr(model,"best_epoch_",None),"hidden_widths":model.hidden_widths_}
@@ -361,6 +373,13 @@ def run_experiment(records,prepared,task,name,mode,k,seed,gap,param,protocol=Non
             "cat":"CatBoost PredictionValuesChange"}.get(name,"native impurity/ensemble feature_importances_")
     importance_info={"method":method+" (descriptive, not causal)","common_features":len(common),"folds":len(summaries),"available":bool(common),"ranked":[list(v) for v in ranked]}
     charts=_charts(task,predictions,labels)
+    if task=="classification":
+        diagnostics=imbalance_diagnostics(all_y,all_p,labels)
+        charts["class_recall"]=[[r["label"],r["recall"]] for r in diagnostics["per_class"] if r["recall"] is not None]
+        if imbalance["method"]!="none":
+            charts["imbalance_before"]=[[f'{f["fold"]} · {label}',count] for f in summaries for label,count in f["imbalance"]["before"].items()]
+            charts["imbalance_after"]=[[f'{f["fold"]} · {label}',count] for f in summaries for label,count in f["imbalance"]["after"].items()]
+            advisor.extend(advice(summaries[0]["imbalance"]["before"]))
     charts["importance"]=[list(v) for v in ranked[:20]]
     charts["fit_times"]=[[str(f["fold"]),f["fit_ms"]] for f in summaries]
     charts["predict_times"]=[[str(f["fold"]),f["predict_ms"]] for f in summaries]
@@ -387,8 +406,9 @@ def run_experiment(records,prepared,task,name,mode,k,seed,gap,param,protocol=Non
             "environment":{"python":platform.python_version(),"platform":platform.platform(),"sklearn":sklearn.__version__,"numpy":np.__version__,"scipy":scipy.__version__,**({"boosting_library": {"xgb":"xgboost","lgbm":"lightgbm","cat":"catboost"}[name],"boosting_version":version({"xgb":"xgboost","lgbm":"lightgbm","cat":"catboost"}[name])} if name in BOOSTING else {})},
             "limitations":["Adjusted R² intentionally N/A for out-of-sample evaluation.",
                            "Pooled metrics and fold mean/SD are distinct; fold SD is descriptive, not a confidence interval.",
-                           "Binary classification only; positive class is lexicographically second training label.",
+                           "Binary positive class is lexicographically second training label; multiclass metrics use explicit label alignment.",
                            "No hyperparameter search, persistent executable model or inference in stage C."]}
+    if task=="classification": result.update(imbalance_configuration=imbalance,class_diagnostics=diagnostics)
     if nested:
         result["nested_search"]=nested
         result["configured_parameters"]=None

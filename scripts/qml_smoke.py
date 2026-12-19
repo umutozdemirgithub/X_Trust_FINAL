@@ -15,6 +15,8 @@ if not engine.rootObjects():
     sys.exit(1)
 
 root = engine.rootObjects()[0]
+root.setProperty("overviewPage", False)  # The wave is on Data Hub, not Overview.
+app.processEvents()
 wave = root.findChild(__import__("PySide6.QtCore", fromlist=["QObject"]).QObject, "auroraWave")
 if wave is None or not root.setProperty("effects", False) or wave.property("visible"):
     sys.exit(3)

@@ -75,7 +75,7 @@ class LabThread(QThread):
     def run(self):
         try:
             if self.task is compare:
-                self.ready.emit(self.task(*self.args[:-1], protocol=self.args[-2], feature_context=self.args[-1], progress=self.progress.emit, cancelled=self.isInterruptionRequested))
+                self.ready.emit(self.task(*self.args[:-2], protocol=self.args[-2], feature_context=self.args[-1], progress=self.progress.emit, cancelled=self.isInterruptionRequested))
             else:self.ready.emit(self.task(*self.args))
         except (ValueError,ArithmeticError,TypeError,KeyError,OSError,IndexError,RecursionError,ImportError,RuntimeError) as exc:self.failed.emit(str(exc))
 
@@ -147,7 +147,11 @@ class Bridge(QObject):
         if not dataset_id or dataset_id != self.data.get("sha256"):
             changed = self.role_registry.clear()
         else:
-            changed = self.role_registry.publish_draft(dataset_id, self.data["columns"], target, features, timestamp, group, identifier)
+            # QVariantList marshals JavaScript numbers as floats; accept exact integers only.
+            if any(type(v) not in (int,float) or not float(v).is_integer() for v in features):
+                changed = self.role_registry.clear()
+            else:
+                changed = self.role_registry.publish_draft(dataset_id, self.data["columns"], target, [int(v) for v in features], timestamp, group, identifier)
         if changed:
             self.pipeline_registry.invalidate()
             self.workflowChanged.emit()
@@ -1034,7 +1038,7 @@ def main():
         def check_startup():
             required = ("preprocessingPane", "modelPane", "cnnTrainingPane")
             ok = (root.property("visible") and root.property("workflowReady")
-                  and "HF05-CANDIDATE" in root.property("title")
+                  and "HF06-G08-CANDIDATE" in root.property("title")
                   and all(root.findChild(QObject, name) is not None for name in required)
                   and set(bridge.workflowStatus.values()) == {"NOT_RUN"})
             app.exit(0 if ok else 2)

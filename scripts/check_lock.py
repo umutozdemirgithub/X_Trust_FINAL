@@ -27,6 +27,8 @@ REQUIRED = {
     "lightgbm",
     "catboost",
     "pandas",
+    "imbalanced-learn",
+    "sklearn-compat",
 }
 
 
