@@ -6,7 +6,7 @@ ApplicationWindow {
     id: win
     visible: true
     width: 1440; height: 900; minimumWidth: 760; minimumHeight: 650
-    title: "X-Trust | Research Studio — HF06-G09-CANDIDATE"
+    title: "X-Trust | Research Studio — HF06-G10-CANDIDATE"
     property bool workflowReady: false
     function syncWorkflow(channel, signature) {
         if(workflowReady)backend.updateWorkflow(channel,signature)
@@ -1170,6 +1170,28 @@ ApplicationWindow {
                 property var steps: []
                 property var excludedFeatures: []
                 property int identifierColumn: -1
+                readonly property string workflowMode: ["automatic","smart_guided","expert"][imputationMode.currentIndex]||"smart_guided"
+                readonly property var modeReport: summary.mode_report||{}
+                function modeReason(code) {
+                    var reasons={
+                        numeric_missing:[t("Median: occasional missing numeric values","Medyan: seyrek eksik sayısal değerler")],
+                        categorical_missing_unknown:[t("One-hot with missing and unseen indicators","Eksik ve bilinmeyen göstergeli one-hot")],
+                        scale_model_dependent:[t("Scaling depends on the chosen estimator","Ölçekleme seçilen modele bağlıdır")],
+                        outlier_domain_review:[t("IQR flags: confirm domain meaning before clipping","IQR işaretleri: kırpmadan önce alan bilgisini doğrulayın")],
+                        target_copy:[t("Exact target copy — exclude or review","Hedefin birebir kopyası — çıkarın veya inceleyin")],
+                        unsafe_or_sparse:[t("Sparse, mixed or invalid values — manual review","Seyrek, karışık veya geçersiz değerler — manuel inceleme")],
+                        temporal_missing:[t("Choose causal treatment; no automatic imputation in time series","Nedensel yöntem seçin; zaman serisinde otomatik doldurma yok")],
+                        constant_feature:[t("Constant feature — review, no automatic deletion","Sabit özellik — inceleyin, otomatik silme yok")],
+                        category_budget_or_identifier:[t("Category count / budget / identifier risk","Kategori sayısı / bütçe / kimlik riski")]
+                    }
+                    return reasons[code]?reasons[code][0]:code
+                }
+                function applyModeAdvice(ids) {
+                    var result=backend.stagePreprocessingAdvice(workflowMode,ids)
+                    if(result.error){feedback=result.error;return}
+                    steps=result.steps;markDirty();tab=1
+                    feedback=t("Draft staged; review and run before approval.","Taslak oluşturuldu; onaydan önce inceleyip çalıştırın.")
+                }
                 function eligibleFeature(i) { return i!==identifierColumn && i!==targetBox.currentIndex-1 && i!==groupBox.currentIndex-1 && i!==timestampBox.currentIndex-1 }
                 function featureRole(i) { if(i===targetBox.currentIndex-1)return t("Target (y)","Hedef (y)"); if(i===groupBox.currentIndex-1)return t("Group","Grup"); if(i===timestampBox.currentIndex-1)return t("Timestamp","Zaman"); if(i===identifierColumn)return t("Identifier (excluded)","Kimlik (hariç)"); return eligibleFeature(i)&&excludedFeatures.indexOf(i)<0&&!steps.some(function(s){return s.column===i&&s.method==="drop"})?t("Predictor (X)","Girdi (X)"):t("Excluded","Hariç") }
                 function selectedFeatures() { return cols.filter(function(c,i){return eligibleFeature(i)&&excludedFeatures.indexOf(i)<0&&!steps.some(function(s){return s.column===i&&s.method==="drop"})}) }
@@ -1221,7 +1243,7 @@ ApplicationWindow {
                 function resetDataset(){
                     var fp=p.sha256||""
                     if(fp===fingerprint)return
-                    fingerprint=fp;steps=[];excludedFeatures=[];identifierColumn=-1;idBox.currentIndex=0;page=0;partition="train";before=false;tab=0;feedback=""
+                    fingerprint=fp;imputationMode.currentIndex=1;steps=[];excludedFeatures=[];identifierColumn=-1;idBox.currentIndex=0;page=0;partition="train";before=false;tab=0;feedback=""
                     targetBox.currentIndex=0;groupBox.currentIndex=0;partitionBox.currentIndex=0;timestampBox.currentIndex=0
                 }
                 function titleFor(method){for(var i=0;i<methods.length;i++)if(methods[i][0]===method)return methods[i][1];return method}
@@ -1256,7 +1278,7 @@ ApplicationWindow {
                 }
                 function removeStep(i){steps=steps.filter(function(v,j){return i!==j});markDirty()}
                 function draft(){
-                    return {schema:"xtrust-pipeline-draft-v1",columns:cols,target:targetBox.currentIndex-1,group:groupBox.currentIndex-1,mode:["random","ordered","stratified","chronological"][modeBox.currentIndex],train:Number(trainBox.currentText),validation:Number(valBox.currentText),seed:Number(seedBox.text),dedup:dedupBox.checked,steps:effectiveSteps(),excluded_features:effectiveExcluded(),identifier_column:identifierColumn,timestamp:timestampBox.currentIndex-1}
+                    return {schema:"xtrust-pipeline-draft-v1",columns:cols,target:targetBox.currentIndex-1,group:groupBox.currentIndex-1,mode:["random","ordered","stratified","chronological"][modeBox.currentIndex],train:Number(trainBox.currentText),validation:Number(valBox.currentText),seed:Number(seedBox.text),dedup:dedupBox.checked,steps:effectiveSteps(),excluded_features:effectiveExcluded(),identifier_column:identifierColumn,timestamp:timestampBox.currentIndex-1,workflow_mode:workflowMode}
                 }
                 function restore(){
                     var d=backend.loadPrepPlan(turkish)
@@ -1265,13 +1287,13 @@ ApplicationWindow {
                     var a=[50,60,70,75,80,85,90].indexOf(d.train),b=[5,10,15,20,25].indexOf(d.validation)
                     if(a<0||b<0){feedback=t("Unsupported draft ratio in this UI","Taslak oranı bu arayüzde desteklenmiyor");return}
                     targetBox.currentIndex=d.target+1;groupBox.currentIndex=d.group+1;modeBox.currentIndex=["random","ordered","stratified","chronological"].indexOf(d.mode)
-                    timestampBox.currentIndex=d.timestamp===undefined?0:d.timestamp+1;trainBox.currentIndex=a;valBox.currentIndex=b;seedBox.text=String(d.seed);dedupBox.checked=d.dedup;identifierColumn=d.identifier_column===undefined?-1:d.identifier_column;idBox.currentIndex=identifierColumn+1;excludedFeatures=(d.excluded_features||[]).filter(function(i){return i!==identifierColumn&&i!==timestampBox.currentIndex-1});steps=d.steps;markDirty()
+                    timestampBox.currentIndex=d.timestamp===undefined?0:d.timestamp+1;trainBox.currentIndex=a;valBox.currentIndex=b;seedBox.text=String(d.seed);dedupBox.checked=d.dedup;identifierColumn=d.identifier_column===undefined?-1:d.identifier_column;idBox.currentIndex=identifierColumn+1;excludedFeatures=(d.excluded_features||[]).filter(function(i){return i!==identifierColumn&&i!==timestampBox.currentIndex-1});steps=d.steps;imputationMode.currentIndex=Math.max(0,["automatic","smart_guided","expert"].indexOf(d.workflow_mode||"expert"));markDirty()
                     feedback=t("Draft loaded; rerun to fit on current training data","Taslak yüklendi; mevcut eğitim verisinde yeniden çalıştırın")
                 }
                 function run(){
                     if(targetBox.currentIndex<=0||!selectionValid()||(modeBox.currentIndex===3&&timestampBox.currentIndex===0))return
                     feedback="";page=0;if(testConfirm)testConfirm.checked=false;publishRoles();win.syncWorkflow("prep",configSignature)
-                    backend.runPrepRoles(targetBox.currentIndex-1,groupBox.currentIndex-1,["random","ordered","stratified","chronological"][modeBox.currentIndex],Number(trainBox.currentText),Number(valBox.currentText),Number(seedBox.text),dedupBox.checked,effectiveSteps(),timestampBox.currentIndex-1,effectiveExcluded(),identifierColumn)
+                    backend.runPrepMode(targetBox.currentIndex-1,groupBox.currentIndex-1,["random","ordered","stratified","chronological"][modeBox.currentIndex],Number(trainBox.currentText),Number(valBox.currentText),Number(seedBox.text),dedupBox.checked,effectiveSteps(),timestampBox.currentIndex-1,effectiveExcluded(),identifierColumn,workflowMode)
                 }
                 Connections { target: win; function onPChanged(){prepPane.resetDataset()} }
                 ColumnLayout {
@@ -1374,6 +1396,31 @@ ApplicationWindow {
                             Txt { visible:backend.prepError!=="";text:backend.prepError;Layout.fillWidth:true;wrapMode:Text.Wrap;color:hues[2] }
                             Txt { visible:prepPane.feedback!=="";text:prepPane.feedback;Layout.fillWidth:true;wrapMode:Text.Wrap;color:accent }
                             ProgressBar{visible:backend.prepBusy;indeterminate:true;Layout.fillWidth:true}
+                        }
+                    }
+                    Card{visible:!win.rolesPage;Layout.fillWidth:true;implicitHeight:modeLayout.implicitHeight+24
+                        ColumnLayout{id:modeLayout;anchors.fill:parent;anchors.margins:12;spacing:7
+                            RowLayout{Layout.fillWidth:true
+                                Txt{text:t("Preprocessing mode","Ön işleme modu");font.bold:true;color:accent;Layout.fillWidth:true}
+                                ScienceCombo{id:imputationMode;objectName:"preprocessingWorkflowMode";model:[t("Automatic","Otomatik"),t("Smart Guided","Akıllı Rehber"),t("Expert","Uzman")];currentIndex:1;Layout.preferredWidth:200;enabled:!backend.prepBusy}
+                            }
+                            Txt{Layout.fillWidth:true;wrapMode:Text.Wrap;color:muted;text:prepPane.workflowMode==="automatic"?t("Run the baseline draft, then stage the complete conservative bundle. Nothing is silently fitted or approved.","Temel taslağı çalıştırın, ardından korumacı öneri paketini ekleyin. Gizli fit veya onay yapılmaz."):prepPane.workflowMode==="smart_guided"?t("Review training-only evidence and select individual recommendations.","Yalnızca eğitim kanıtlarını inceleyip tek tek öneri seçin."):t("Inspect diagnostics and build your own pipeline. All scientific guards remain active.","Tanıları inceleyip akışınızı kendiniz kurun. Bilimsel korumalar aktiftir.")}
+                            Txt{visible:prepPane.dirty;Layout.fillWidth:true;wrapMode:Text.Wrap;text:t("Run the current pipeline to refresh mode diagnostics.","Mod tanılarını yenilemek için mevcut akışı çalıştırın.");color:muted}
+                            Action{objectName:"stageAutomaticDraft";visible:!prepPane.dirty&&prepPane.workflowMode==="automatic";Layout.fillWidth:true;primary:true;text:t("Stage safe draft","Güvenli taslak oluştur")+" ("+(prepPane.modeReport.automatic_ids||[]).length+")";enabled:!backend.prepBusy&&(prepPane.modeReport.automatic_ids||[]).length>0;onClicked:prepPane.applyModeAdvice([])}
+                            Repeater{model:prepPane.dirty||prepPane.workflowMode==="expert"?[]:(prepPane.modeReport.suggestions||[]).filter(function(p){return prepPane.workflowMode!=="automatic"||(prepPane.modeReport.automatic_ids||[]).indexOf(p.id)>=0})
+                                delegate:RowLayout{required property var modelData;Layout.fillWidth:true
+                                    Txt{Layout.fillWidth:true;wrapMode:Text.Wrap;text:modelData.column+" · "+prepPane.titleFor(modelData.step.method)+" — "+prepPane.modeReason(modelData.reason)}
+                                    Action{objectName:"modeAdvice_"+modelData.id;visible:prepPane.workflowMode==="smart_guided";enabled:!backend.prepBusy;text:t("Stage","Taslağa ekle");onClicked:prepPane.applyModeAdvice([modelData.id])}
+                                }
+                            }
+                            Repeater{model:prepPane.dirty?[]:(prepPane.modeReport.reviews||[])
+                                delegate:Txt{required property var modelData;Layout.fillWidth:true;wrapMode:Text.Wrap;color:hues[2];text:modelData.column+" — "+prepPane.modeReason(modelData.reason)}
+                            }
+                            Repeater{model:prepPane.dirty||prepPane.workflowMode!=="expert"?[]:(prepPane.modeReport.diagnostics||[])
+                                delegate:Txt{required property var modelData;Layout.fillWidth:true;wrapMode:Text.Wrap;text:modelData.column+" · "+modelData.kind+" · "+t("Missing: ","Eksik: ")+modelData.missing+" · "+t("Unique: ","Tekil: ")+modelData.cardinality}
+                            }
+                            Txt{visible:!prepPane.dirty;Layout.fillWidth:true;wrapMode:Text.Wrap;color:muted;text:t("Outlier treatment, resampling, class weights and time windows require task/protocol review. CV of a training-selected draft is conditional; use independent evaluation.","Aykırı değer işlemi, yeniden örnekleme, sınıf ağırlıkları ve zaman pencereleri görev/protokol incelemesi gerektirir. Eğitimden seçilen taslağın CV'si koşulludur; bağımsız değerlendirme kullanın.")}
+                            Txt{visible:!prepPane.dirty&&!!(prepPane.summary.preprocessing_mode||{}).decision;Layout.fillWidth:true;wrapMode:Text.Wrap;color:accent;text:t("Recommendation provenance recorded; pipeline approval remains separate.","Öneri izlenebilirliği kaydedildi; akış onayı ayrıdır.")}
                         }
                     }
                     GridLayout{visible:!win.rolesPage;Layout.fillWidth:true;columns:prepPane.availableWidth>=850?5:2
@@ -1682,23 +1729,14 @@ ApplicationWindow {
                                 Repeater{model:prepPane.summary.leakage_flags||[]
                                     delegate:Txt{required property var modelData;Layout.fillWidth:true;wrapMode:Text.Wrap;color:hues[2];text:modelData.column+" · "+(modelData.kind==="exact_target_copy"?t("Exact target copy","Hedefin birebir kopyası"):t("Unique values: review identifier/proxy","Tekil değerler: kimlik/vekil kontrolü"))}
                                 }
-                                Txt{text:t("Smart Advisor · original training features only","Akıllı Danışman · yalnızca ham eğitim özellikleri");font.bold:true;color:accent;font.pixelSize:17}
-                                Txt{text:t("Missing value policy · draft only","Eksik veri politikası · yalnızca taslak");font.bold:true;color:accent}
-                                ScienceCombo{id:imputationMode;model:[t("Automatic","Otomatik"),t("Smart Guided","Akıllı Rehber"),t("Expert","Uzman")];currentIndex:1;Layout.fillWidth:true}
-                                Repeater{model:prepPane.dirty?[]:((prepPane.summary.imputation_policies||{})[["automatic","smart_guided","expert"][imputationMode.currentIndex]]||{}).suggestions||[]
-                                    delegate:Txt{required property var modelData;Layout.fillWidth:true;wrapMode:Text.Wrap;text:modelData.column+" · "+prepPane.titleFor(modelData.method)+" · "+modelData.missing}
+                                Txt{text:t("Detailed imputation / encoding diagnostics","Ayrıntılı doldurma / kodlama tanıları");font.bold:true;color:accent}
+                                Repeater{model:prepPane.dirty?[]:((prepPane.summary.imputation_policies||{})[prepPane.workflowMode]||{}).suggestions||[]
+                                    delegate:Txt{required property var modelData;Layout.fillWidth:true;wrapMode:Text.Wrap;text:modelData.column+" · "+prepPane.titleFor(modelData.method)+" · "+modelData.missing+" · "+t("Review only","Yalnız inceleme")}
                                 }
-                                Repeater{model:prepPane.dirty?[]:((prepPane.summary.imputation_policies||{})[["automatic","smart_guided","expert"][imputationMode.currentIndex]]||{}).reviews||[]
-                                    delegate:Txt{required property var modelData;Layout.fillWidth:true;wrapMode:Text.Wrap;color:hues[2];text:modelData.column+" · "+t("Manual review required","Manuel inceleme gerekli")}
+                                Repeater{model:prepPane.dirty?[]:((prepPane.summary.encoding_policies||{})[prepPane.workflowMode]||{}).suggestions||[]
+                                    delegate:Txt{required property var modelData;Layout.fillWidth:true;wrapMode:Text.Wrap;text:prepPane.titleFor(modelData.method)+" · "+t("Feature index: ","Özellik indeksi: ")+modelData.column_index+" · "+t("Review only","Yalnız inceleme")}
                                 }
-                                Action{text:t("Add automatic draft suggestions","Otomatik taslak önerilerini ekle");visible:imputationMode.currentIndex===0;enabled:!prepPane.dirty&&((prepPane.summary.imputation_policies||{}).automatic||{}).draft_steps!==undefined&&((prepPane.summary.imputation_policies||{}).automatic.draft_steps||[]).length>0
-                                    onClicked:{var a=prepPane.summary.imputation_policies.automatic.draft_steps;if(prepPane.steps.length+a.length>40)return; if(a.some(function(s){return !prepPane.eligibleFeature(s.column)||prepPane.excludedFeatures.indexOf(s.column)>=0}))return;prepPane.steps=prepPane.steps.concat(a);prepPane.markDirty()}}
-                                Txt{text:t("Review and run the draft before pipeline approval.","Pipeline onayından önce taslağı inceleyin ve çalıştırın.");Layout.fillWidth:true;wrapMode:Text.Wrap;color:muted}
-                                Txt{text:t("Encoding / scaling advisor · review only","Kodlama / ölçekleme danışmanı · yalnızca inceleme");font.bold:true;color:accent}
-                                Repeater{model:prepPane.dirty?[]:((prepPane.summary.encoding_policies||{})[["automatic","smart_guided","expert"][imputationMode.currentIndex]]||{}).suggestions||[]
-                                    delegate:Txt{required property var modelData;Layout.fillWidth:true;wrapMode:Text.Wrap;text:prepPane.titleFor(modelData.method)+" · "+t("Feature index: ","Özellik indeksi: ")+modelData.column_index}
-                                }
-                                Repeater{model:prepPane.dirty?[]:((prepPane.summary.encoding_policies||{})[["automatic","smart_guided","expert"][imputationMode.currentIndex]]||{}).diagnostics||[]
+                                Repeater{model:prepPane.dirty?[]:((prepPane.summary.encoding_policies||{})[prepPane.workflowMode]||{}).diagnostics||[]
                                     delegate:Txt{required property var modelData;Layout.fillWidth:true;wrapMode:Text.Wrap;text:modelData.column+" · "+modelData.kind+" · "+t("Missing: ","Eksik: ")+modelData.missing}
                                 }
                                 Action{objectName:"copyPrepManifest";text:t("Copy pipeline manifest","İşlem manifestini kopyala");enabled:!prepPane.dirty;onClicked:prepPane.feedback=backend.copyPrepManifest(turkish)?t("✓ Manifest copied","✓ Manifest kopyalandı"):t("Copy failed","Kopya başarısız")}
@@ -2366,10 +2404,10 @@ ApplicationWindow {
                         }
                     }
                     Item { Layout.fillHeight: true }
-                    Txt { text: "HF06-G09-CANDIDATE · AURORA"; color: muted; font.pixelSize: 12 }
+                    Txt { text: "HF06-G10-CANDIDATE · AURORA"; color: muted; font.pixelSize: 12 }
                 }
             }
         }
-        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 30; color: panel; Txt { anchors.verticalCenter: parent.verticalCenter; x: 14; text: "●  X-Trust PREMIUM  /  HF06-G09-CANDIDATE  /  CPU "+(telemetry.cpu===undefined?"—":telemetry.cpu+"%")+"   RAM "+(telemetry.ram===undefined?"—":telemetry.ram+"%")+"   APP "+(telemetry.app===undefined?"—":telemetry.app+" MiB"); color: muted; font.pixelSize: 12 } }
+        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 30; color: panel; Txt { anchors.verticalCenter: parent.verticalCenter; x: 14; text: "●  X-Trust PREMIUM  /  HF06-G10-CANDIDATE  /  CPU "+(telemetry.cpu===undefined?"—":telemetry.cpu+"%")+"   RAM "+(telemetry.ram===undefined?"—":telemetry.ram+"%")+"   APP "+(telemetry.app===undefined?"—":telemetry.app+" MiB"); color: muted; font.pixelSize: 12 } }
     }
 }

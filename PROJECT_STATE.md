@@ -17,3 +17,6 @@ Next development phase: G09 Time-Series Preprocessing, only after preserving thi
 ## Current development checkpoint: HF06-G09-TIME-SERIES-CANDIDATE (2026-12-20)
 Verified parent G08 recovery candidate HEAD fdd0ba94507a4ffa5346aaa6ef4901b513673341, TREE cd5bb446baac0479a1c388b6e938bc1298db8cf7, ZIP SHA-256 69d1cbb3ccce17acb70f511099adadcbc6b0d6597dfc1441b7f5c750a0637e79.
 G09 source gates: 942 passed, 1 skipped, 4 warnings, exit 0; G09 Qt offscreen temporal + walk and G08 model + arena pass. See HF06_G09_DEVELOPMENT_REPORT.md. Physical Windows/EXE remains pending. Next G10 Automatic / Smart Guided / Expert.
+
+## Current development checkpoint: HF06-G10-MODES-CANDIDATE (2026-12-20)
+Verified parent G09 HEAD a0a8f2be282105d63996fb8f39409cec56786fdd, TREE 35e19eaab05fc1362bbe810cf8749823d1cb36f5; ZIP SHA-256 994541a02792203990292da737949de2e43ee5aaf3fdbb381ff8bb0e057c21ac, 530/530 source manifest verified. G10 consolidated mode policy and Qt decision flow, explicit pipeline approval, conditional CV reporting, mode provenance and restored CNN runtime smoke. See HF06_G10_DEVELOPMENT_REPORT.md. Physical Windows/EXE acceptance remains pending. Next G11 AURORA Preprocessing Studio.

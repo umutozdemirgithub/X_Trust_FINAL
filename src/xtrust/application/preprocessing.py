@@ -77,6 +77,9 @@ def validate_plan(plan, columns):
                 clean["predictors"]=pp
         steps.append(clean)
     result={"schema":"xtrust-pipeline-draft-v1","columns":list(columns),"target":target,"group":group,"mode":mode,"train":train,"validation":val,"seed":seed,"dedup":plan["dedup"],"steps":steps}
+    workflow_mode=plan.get("workflow_mode","expert")
+    if workflow_mode not in ("automatic","smart_guided","expert"):raise ValueError("Invalid preprocessing workflow mode")
+    if "workflow_mode" in plan:result["workflow_mode"]=workflow_mode
     excluded=plan.get("excluded_features", [])
     if not isinstance(excluded,list) or any(type(j) is not int or j not in range(n) or j in (target,group,timestamp if mode=="chronological" else -1) for j in excluded) or len(set(excluded))!=len(excluded):raise ValueError("Invalid excluded features")
     identifier=plan.get("identifier_column",-1)
@@ -161,3 +164,7 @@ def export_temporal_sorted(records, columns, timestamp, group, path):
         except Exception:
             stream.close();path.unlink(missing_ok=True);raise
     return len(ordered)
+
+
+# G10 application boundary. The UI does not import science internals.
+from xtrust.science.preprocessing_modes import MODES as PREPROCESSING_MODES, mode_report, stage_mode_draft, digest as mode_digest

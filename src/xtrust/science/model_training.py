@@ -199,6 +199,8 @@ def run_experiment(records,prepared,task,name,mode,k,seed,gap,param,protocol=Non
         nested=run_nested(records,prepared,task,name,grid,protocol,k,seed)
     folds=plan["folds"] if plan else [None]
     predictions=[];summaries=[];notes=[];params={};importance=[];
+    if m.get("preprocessing_mode",{}).get("decisions") and mode not in ("holdout","test"):
+        notes.append("CV is conditional on the preprocessing draft selected using outer training; it is not independent policy selection or a nested policy evaluation.")
     quantile=chosen.get("quantile") if name=="quantile" else None
     with threadpool_limits(limits=1):
         for n,fold in enumerate(folds,1):
@@ -401,7 +403,7 @@ def run_experiment(records,prepared,task,name,mode,k,seed,gap,param,protocol=Non
             "source_sha256":m["source_sha256"],"target":m["target"],"task":task,"model":name,"mode":mode,
             "seed":seed,"parameter":param,"configured_parameters":chosen,"model_label":(REG if task=="regression" else CLS)[name][0],"model_params":params,"labels":labels,"positive_label":labels[1] if len(labels)==2 else None,
             "outer_counts":m["counts"],"outer_test_used":mode=="test","outer_validation_used":mode=="holdout",
-            "identifier_column":m.get("identifier_column"),"excluded_features":m.get("excluded_features", []),"pipeline_spec":m["pipeline_spec"],"outer_configuration":{key:m[key] for key in ("source_columns","group_column","timestamp_column","split_mode","seed","requested_percent","deduplicate")},
+            "identifier_column":m.get("identifier_column"),"excluded_features":m.get("excluded_features", []),"pipeline_spec":m["pipeline_spec"],"preprocessing_mode":m.get("preprocessing_mode"),"outer_configuration":{key:m[key] for key in ("source_columns","group_column","timestamp_column","split_mode","seed","requested_percent","deduplicate")},
             "cv_k":k if plan else None,"gap":gap if mode in ("walk","sliding") else 0,
             "folds":summaries,"metrics":aggregate,"fold_mean":mean,"fold_sd":sd,"predictions":predictions,
             "charts":charts,"importance":importance_info,"fit_ms":round(sum(f["fit_ms"] for f in summaries),2),"predict_ms":round(sum(f["predict_ms"] for f in summaries),2),"advisor":advisor,"warnings":list(dict.fromkeys(notes)),

@@ -32,7 +32,7 @@ from xtrust.application.dashboard import dashboard, report_text
 from xtrust.application.model_training import run_selected_experiment, overview, export_experiment, report_text as model_report, model_specs
 from xtrust.application.pipeline_registry import PipelineRegistry
 from xtrust.application.locked_protocol import LockedProtocol, ProtocolRegistry, training_plan, save_protocol
-from xtrust.application.preprocessing import prepare, preview as prep_preview, export_bundle, save_plan, load_plan, save_fitted, transform_to_csv, plan_validation, export_validation, temporal_resample_preview, export_temporal_sorted
+from xtrust.application.preprocessing import prepare, preview as prep_preview, export_bundle, save_plan, load_plan, save_fitted, transform_to_csv, plan_validation, export_validation, temporal_resample_preview, export_temporal_sorted, PREPROCESSING_MODES, mode_report, stage_mode_draft
 
 
 class ScienceThread(QThread):
@@ -54,14 +54,24 @@ class PrepThread(QThread):
     ready = Signal(object)
     failed = Signal(str)
 
-    def __init__(self, args, parent, identifier=-1):
+    def __init__(self, args, parent, identifier=-1, workflow_mode="expert", receipt=None, history=()):
         super().__init__(parent)
         self.args = args
         self.identifier = identifier
+        self.workflow_mode = workflow_mode
+        self.receipt = receipt
+        self.history = list(history)
 
     def run(self):
         try:
-            self.ready.emit(prepare(*self.args, identifier_column=self.identifier))
+            result=prepare(*self.args, identifier_column=self.identifier)
+            report=mode_report(self.args[0],result)
+            if any(d["training_ids_sha256"]!=report["training_ids_sha256"] or d["basis_sha256"]!=report["basis_sha256"] for d in self.history):
+                raise ValueError("Recommendation membership or roles changed; regenerate advice on the new split")
+            result.manifest["preprocessing_mode"]={"mode":self.workflow_mode,"decision":self.receipt,
+                "decisions":self.history,"manual_or_imported":not self.history,"approval_required":True}
+            result.manifest["mode_report"]=report
+            self.ready.emit(result)
         except (ValueError, ArithmeticError, TypeError, KeyError) as exc:
             self.failed.emit(str(exc))
 
@@ -462,14 +472,42 @@ class Bridge(QObject):
 
     @Slot(int,int,str,int,int,int,bool,'QVariantList',int,'QVariantList',int)
     def runPrepRoles(self,target,group,mode,train,val,seed,dedup,steps,timestamp,excluded,identifier):
+        self.runPrepMode(target,group,mode,train,val,seed,dedup,steps,timestamp,excluded,identifier,"expert")
+
+    @Slot(str,'QVariantList',result='QVariantMap')
+    def stagePreprocessingAdvice(self, mode, selected):
+        if not self.prep_result or not self.workflow.current("prep") or self._any_busy():
+            return {"error":"Current training diagnostics required"}
+        try:
+            if mode!=self.prep_result.manifest.get("preprocessing_mode",{}).get("mode"):
+                raise ValueError("Requested advice mode is not the current fitted mode")
+            result=stage_mode_draft(self.prep_result,self.prep_result.manifest["mode_report"],mode,list(selected))
+            self._pending_mode_draft=result
+            return {"steps":result["steps"],"receipt":result["receipt"]}
+        except (ValueError,TypeError,KeyError) as exc:
+            return {"error":str(exc)}
+
+    @Slot(int,int,str,int,int,int,bool,'QVariantList',int,'QVariantList',int,str)
+    def runPrepMode(self,target,group,mode,train,val,seed,dedup,steps,timestamp,excluded,identifier,workflow_mode):
         if self.explorer is None or self._any_busy():
             return
         try:
+            if workflow_mode not in PREPROCESSING_MODES:raise ValueError("Unknown preprocessing workflow mode")
             roles = self.role_registry.require_preprocessing(self.data["sha256"], target, group, timestamp, identifier, excluded, [dict(s) for s in steps], mode)
         except (ValueError, TypeError, KeyError) as exc:
             self.prep_error = str(exc)
             self.prepChanged.emit()
             return
+        pending=getattr(self,"_pending_mode_draft",None)
+        receipt=None; history=[]
+        previous=self.prep_result.manifest.get("preprocessing_mode",{}) if self.prep_result else {}
+        previous_config=self.provenance.get("prep",{}).get("configuration",{})
+        raw_steps=[dict(s) for s in steps]
+        if pending and pending["steps"]==raw_steps and pending["receipt"]["mode"]==workflow_mode and pending["receipt"]["source_sha256"]==self.data["sha256"]:
+            receipt=pending["receipt"];history=list(previous.get("decisions",[]))+[receipt]
+        elif self.prep_result and previous_config.get("steps")==raw_steps and self.prep_result.manifest["source_sha256"]==self.data["sha256"]:
+            history=list(previous.get("decisions",[]));receipt=history[-1] if history else None
+        self._pending_mode_draft=None
         self.model_result = None
         self.model_summary = {}
         self.model_error = ""
@@ -480,9 +518,9 @@ class Bridge(QObject):
         self.lab_message = {}
         self.prep_error = ""
         args = (self.explorer.records, self.data["columns"], self.data["sha256"], target, group, mode, train, val, seed, dedup, [dict(s) for s in steps],timestamp,list(excluded))
-        self.prep_worker = PrepThread(args,self,identifier)
+        self.prep_worker = PrepThread(args,self,identifier,workflow_mode,receipt,history)
         try:
-            self._workflow_start("prep", dict(target=target,group=group,mode=mode,train=train,validation=val,seed=seed,dedup=dedup,steps=[dict(s) for s in steps],timestamp=timestamp,excluded=list(excluded),identifier=identifier,role_identity=roles.identity))
+            self._workflow_start("prep", dict(target=target,group=group,mode=mode,train=train,validation=val,seed=seed,dedup=dedup,steps=[dict(s) for s in steps],timestamp=timestamp,excluded=list(excluded),identifier=identifier,role_identity=roles.identity,workflow_mode=workflow_mode,mode_decision=receipt,mode_decisions=history))
         except (ValueError, TypeError, KeyError) as exc:
             self.prep_worker.deleteLater(); self.prep_worker=None
             self.prep_failed(str(exc))
@@ -1059,7 +1097,7 @@ def main():
         def check_startup():
             required = ("preprocessingPane", "modelPane", "cnnTrainingPane")
             ok = (root.property("visible") and root.property("workflowReady")
-                  and "HF06-G09-CANDIDATE" in root.property("title")
+                  and "HF06-G10-CANDIDATE" in root.property("title")
                   and all(root.findChild(QObject, name) is not None for name in required)
                   and set(bridge.workflowStatus.values()) == {"NOT_RUN"})
             app.exit(0 if ok else 2)

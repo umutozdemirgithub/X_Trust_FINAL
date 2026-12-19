@@ -5,7 +5,7 @@ import sys
 import tempfile
 from pathlib import Path
 from unittest.mock import patch
-from PySide6.QtCore import QObject, QUrl, QMetaObject
+from PySide6.QtCore import QObject, QUrl, QMetaObject, QEventLoop, QTimer
 from PySide6.QtWidgets import QApplication, QFileDialog
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtTest import QTest
@@ -40,10 +40,15 @@ def obj(name):
 
 
 def wait_until(predicate, timeout_ms=180000):
-    for _ in range(timeout_ms//100):
-        QTest.qWait(100)
-        if predicate():return
-    raise AssertionError("Timeout waiting for workflow")
+    if predicate():return
+    loop=QEventLoop()
+    monitor=QTimer();monitor.setInterval(100)
+    monitor.timeout.connect(lambda: loop.quit() if predicate() else None)
+    deadline=QTimer();deadline.setSingleShot(True);deadline.timeout.connect(loop.quit)
+    monitor.start();deadline.start(timeout_ms)
+    loop.exec()
+    monitor.stop();deadline.stop()
+    if not predicate():raise AssertionError("Timeout waiting for workflow")
 
 
 def click(name):
