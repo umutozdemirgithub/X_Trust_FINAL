@@ -6,7 +6,7 @@ ApplicationWindow {
     id: win
     visible: true
     width: 1440; height: 900; minimumWidth: 760; minimumHeight: 650
-    title: "X-Trust | Research Studio — HF06-G11-CANDIDATE"
+    title: "X-Trust | Research Studio — HF06-G12-CANDIDATE"
     property bool workflowReady: false
     property bool localeSwitching: false
     function toggleLocale() {
@@ -158,6 +158,11 @@ ApplicationWindow {
     property bool arenaPage: false
     property bool prepPage: false
     property bool rolesPage: false
+    function openScientificAudit() {
+        overviewPage=false;cnnPage=false;sciencePage=false;rolesPage=false;modelPage=false;arenaPage=false
+        prepPage=true;prepPane.tab=3
+        Qt.callLater(function(){if(prepPane.contentItem)prepPane.contentItem.contentY=Math.max(0,scientificAuditCard.mapToItem(prepPane.contentItem,0,0).y())})
+    }
     function openModels() {
         overviewPage=false
         cnnPage=false;sciencePage=false;rolesPage=false;prepPage=false;arenaPage=false
@@ -1181,6 +1186,10 @@ ApplicationWindow {
                 property string partition: "train"
                 property bool before: false
                 readonly property bool dirty: win.workflow.prep!=="CURRENT"
+                property var scientificReceipt: ({})
+                onDirtyChanged: if(dirty) scientificReceipt=({})
+                Connections { target: backend; function onWorkflowChanged(){prepPane.scientificReceipt=({})} }
+
                 readonly property string configSignature: JSON.stringify([win.p.sha256||"",draft()])
                 readonly property string validationSignature: JSON.stringify([cvMode.currentIndex,cvK.currentIndex,cvGap.currentIndex,cvTime.currentIndex,seedBox.text])
                 onConfigSignatureChanged: {win.syncWorkflow("prep",configSignature);if(testConfirm&&!win.localeSwitching)testConfirm.checked=false}
@@ -1868,6 +1877,47 @@ ApplicationWindow {
                                 }
                             }
                         }
+                        Card{id:scientificAuditCard;objectName:"scientificAuditPanel";visible:prepPane.tab===3;Layout.fillWidth:true;implicitHeight:scientificAuditLayout.implicitHeight+24;border.color:accent
+                            ColumnLayout{id:scientificAuditLayout;anchors.fill:parent;anchors.margins:12;spacing:8
+                                Txt{text:t("Scientific Advisor & Provenance","Bilimsel Danışman ve İzlenebilirlik");font.bold:true;font.pixelSize:19;color:accent;Layout.fillWidth:true;wrapMode:Text.Wrap}
+                                Txt{Layout.fillWidth:true;wrapMode:Text.Wrap;color:muted;text:t("Training-only guidance • current run identities • review, not approval","Yalnız eğitim önerileri • güncel deney kimlikleri • inceleme, onay değil")}
+                                RowLayout{Layout.fillWidth:true
+                                    Action{objectName:"refreshScientificAudit";primary:true;Layout.fillWidth:true;text:t("Generate current audit","Güncel denetim oluştur");enabled:!prepPane.dirty&&!backend.prepBusy&&!backend.busy&&!backend.scienceBusy;onClicked:prepPane.scientificReceipt=backend.scientificAudit()}
+                                    Action{objectName:"exportScientificAudit";text:t("Export JSON","JSON aktar");enabled:!!prepPane.scientificReceipt.receipt_sha256&&!prepPane.dirty&&!backend.prepBusy&&!backend.busy&&!backend.scienceBusy;onClicked:prepPane.feedback=backend.exportScientificAudit(prepPane.scientificReceipt.receipt_sha256)}
+                                }
+                                Txt{visible:!!prepPane.scientificReceipt.error;Layout.fillWidth:true;wrapMode:Text.Wrap;color:hues[2];text:prepPane.scientificReceipt.error||""}
+                                Txt{visible:!prepPane.scientificReceipt.receipt_sha256&&!prepPane.scientificReceipt.error;Layout.fillWidth:true;wrapMode:Text.Wrap;color:muted;text:t("Fit the current draft, then generate an audit. Changes invalidate the displayed receipt.","Güncel taslağı fit edip denetim oluşturun. Değişiklikler görünen kaydı geçersiz kılar.")}
+                                GridLayout{visible:!!prepPane.scientificReceipt.receipt_sha256;Layout.fillWidth:true;columns:prepPane.availableWidth>=700?3:1
+                                    Repeater{model:[["critical",t("Critical risk indicators","Kritik risk işaretleri")],["review",t("Review items","İncelenecekler")],["info",t("Scientific notes","Bilimsel notlar")]]
+                                        Card{required property var modelData;Layout.fillWidth:true;implicitHeight:64
+                                            ColumnLayout{anchors.fill:parent;anchors.margins:8
+                                                Txt{text:modelData[1];color:muted;font.pixelSize:12}
+                                                Txt{text:(prepPane.scientificReceipt.advice||[]).filter(function(a){return a.severity===modelData[0]}).length;font.bold:true;font.pixelSize:23;color:modelData[0]==="critical"?hues[2]:accent}
+                                            }
+                                        }
+                                    }
+                                }
+                                Repeater{model:prepPane.scientificReceipt.advice||[]
+                                    Card{required property var modelData;Layout.fillWidth:true;implicitHeight:adviceContent.implicitHeight+16;border.color:modelData.severity==="critical"?hues[2]:edge
+                                        ColumnLayout{id:adviceContent;anchors.fill:parent;anchors.margins:8
+                                            Txt{font.bold:true;Layout.fillWidth:true;wrapMode:Text.Wrap;text:({critical:t("Critical review","Kritik inceleme"),review:t("Review","İnceleme"),info:t("Information","Bilgi")})[modelData.severity];color:modelData.severity==="critical"?hues[2]:accent}
+                                            Txt{Layout.fillWidth:true;wrapMode:Text.Wrap;text:turkish?modelData.tr:modelData.en}
+                                            Txt{Layout.fillWidth:true;wrapMode:Text.Wrap;color:muted;font.pixelSize:12;text:JSON.stringify(modelData.evidence)}
+                                        }
+                                    }
+                                }
+                                Txt{visible:!!prepPane.scientificReceipt.receipt_sha256;Layout.fillWidth:true;font.bold:true;color:accent;text:t("Run lineage · current session","Deney zinciri · güncel oturum")}
+                                Repeater{model:prepPane.scientificReceipt.ledger||[]
+                                    RowLayout{required property var modelData;Layout.fillWidth:true
+                                        Txt{Layout.preferredWidth:95;text:({prep:t("Pipeline","İşlem akışı"),model:t("Model","Model"),comparison:t("Arena","Arena"),cnn:"CNN",multi:t("Multi-target","Çoklu hedef"),validation:t("Validation","Doğrulama"),science:t("Science","Bilim")})[modelData.channel]}
+                                        Txt{Layout.fillWidth:true;elide:Text.ElideRight;text:(modelData.run_id||"—");color:muted;font.pixelSize:12}
+                                        Txt{text:win.workflowLabel(modelData.channel);color:modelData.status==="CURRENT"?accent:muted;Layout.preferredWidth:145;wrapMode:Text.Wrap}
+                                    }
+                                }
+                                Txt{visible:!!prepPane.scientificReceipt.receipt_sha256;Layout.fillWidth:true;wrapMode:Text.Wrap;text:t("Pipeline approval: ","Akış onayı: ")+(prepPane.scientificReceipt.pipeline_approval_id?t("Recorded","Kaydedildi"):t("Not approved","Onaylanmadı"))+"  ·  "+t("Validation approval: ","Doğrulama onayı: ")+(prepPane.scientificReceipt.validation_approval_id?t("Recorded","Kaydedildi"):t("Not approved","Onaylanmadı"))}
+                                Txt{visible:!!prepPane.scientificReceipt.receipt_sha256;Layout.fillWidth:true;wrapMode:Text.Wrap;color:muted;font.pixelSize:12;text:"SHA-256: "+(prepPane.scientificReceipt.receipt_sha256||"")}
+                            }
+                        }
                         Card{visible:prepPane.tab===3&&!!prepPane.summary.target;Layout.fillWidth:true;implicitHeight:auditLayout.implicitHeight+24;border.color:accent
                             ColumnLayout{id:auditLayout;anchors.fill:parent;anchors.margins:12;spacing:8
                                 Txt{text:t("Leakage controls","Veri sızıntısı kontrolleri");font.bold:true;font.pixelSize:17;color:accent}
@@ -2063,6 +2113,7 @@ ApplicationWindow {
                     }
                     Action{visible:modelPane.tab===7;text:t("Data analysis reports","Veri analizi raporları");onClicked:win.openScience(7)}
                     Action{visible:modelPane.tab===5;text:t("Data Smart Advisor","Veri Akıllı Danışmanı");onClicked:win.openScience(6)}
+                    Action{visible:modelPane.tab===5||modelPane.tab===7;text:t("Scientific audit","Bilimsel denetim");onClicked:win.openScientificAudit()}
                     Card{Layout.fillWidth:true;implicitHeight:sourceInfo.implicitHeight+24
                         ColumnLayout{id:sourceInfo;anchors.fill:parent;anchors.margins:12;spacing:6
                             Txt{Layout.fillWidth:true;wrapMode:Text.Wrap;font.bold:true;text:modelPane.metadata.target? t("Dataset: ","Veri: ")+backend.filename+"  •  "+t("Target: ","Hedef: ")+modelPane.metadata.target:t("Run preprocessing first","Önce ön işleme akışını çalıştırın");color:modelPane.metadata.target?accent:hues[2]}
@@ -2562,10 +2613,10 @@ ApplicationWindow {
                         }
                     }
                     Item { Layout.fillHeight: true }
-                    Txt { text: "HF06-G11-CANDIDATE · AURORA"; color: muted; font.pixelSize: 12 }
+                    Txt { text: "HF06-G12-CANDIDATE · AURORA"; color: muted; font.pixelSize: 12 }
                 }
             }
         }
-        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 30; color: panel; Txt { anchors.verticalCenter: parent.verticalCenter; x: 14; text: "●  X-Trust PREMIUM  /  HF06-G11-CANDIDATE  /  CPU "+(telemetry.cpu===undefined?"—":telemetry.cpu+"%")+"   RAM "+(telemetry.ram===undefined?"—":telemetry.ram+"%")+"   APP "+(telemetry.app===undefined?"—":telemetry.app+" MiB"); color: muted; font.pixelSize: 12 } }
+        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 30; color: panel; Txt { anchors.verticalCenter: parent.verticalCenter; x: 14; text: "●  X-Trust PREMIUM  /  HF06-G12-CANDIDATE  /  CPU "+(telemetry.cpu===undefined?"—":telemetry.cpu+"%")+"   RAM "+(telemetry.ram===undefined?"—":telemetry.ram+"%")+"   APP "+(telemetry.app===undefined?"—":telemetry.app+" MiB"); color: muted; font.pixelSize: 12 } }
     }
 }

@@ -1,0 +1,7 @@
+CNN ROLE DIAGNOSTIC: {'target': 3, 'timestamp': 0, 'group': -1, 'rolesReady': True, 'validFeatures': <PySide6.QtQml.QJSValue object at 0x7f05544728c0>}
+CNN WORKFLOW PASS: regression arena=False
+CNN ROLE DIAGNOSTIC: {'target': 3, 'timestamp': 0, 'group': -1, 'rolesReady': True, 'validFeatures': <PySide6.QtQml.QJSValue object at 0x7f0545edbac0>}
+CNN WORKFLOW PASS: classification arena=False
+CNN ROLE DIAGNOSTIC: {'target': 3, 'timestamp': 0, 'group': -1, 'rolesReady': True, 'validFeatures': <PySide6.QtQml.QJSValue object at 0x7f051aaa82c0>}
+CNN WORKFLOW PASS: classification arena=True
+HF05 CNN / SEQUENCE ARENA QML PASS

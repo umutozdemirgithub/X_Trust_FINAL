@@ -108,6 +108,8 @@ def report_text(d, turkish=False):
     if d.get("provenance"):
         run = d["provenance"]
         lines[3:3] = ["Run ID: "+run["run_id"], "UTC: "+run["created_utc"], "Configuration SHA-256: "+run["configuration_sha256"]]
+        if run.get("artifact_sha256"):
+            lines[3:3] = ["Artifact SHA-256: "+run["artifact_sha256"], "Upstream run ID: "+str(run.get("upstream_run_id") or "—")]
     labels = dict(total="Toplam", missing="Eksik", finite="Sonlu", distinct="Benzersiz", invalid="Geçersiz", mean="Ortalama", median="Medyan", minimum="Minimum", maximum="Maksimum", q1="Q1", q3="Q3", iqr="IQR", variance="Varyans", std="Standart sapma", iqr_outliers="IQR işaretleri", z_outliers="Z işaretleri", modes="Modlar", skewness="Çarpıklık", excess_kurtosis="Fazlalık basıklığı")
     for k,v in d["statistics"].items():
         lines.append(f"{labels.get(k,k) if turkish else k}: {v if v is not None else '—'}")

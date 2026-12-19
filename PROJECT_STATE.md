@@ -24,3 +24,7 @@ Verified parent G09 HEAD a0a8f2be282105d63996fb8f39409cec56786fdd, TREE 35e19eaa
 ## Current development checkpoint: HF06-G11-AURORA-STUDIO-CANDIDATE (2026-12-20)
 Verified G10 parent HEAD 8a8c67dc46328a36109c5e85aeef3f1f7a130386, TREE 6638dd1c39acae9f9bb49fa567966637bbabb91e; ZIP SHA-256 48f260ff33366269102cf7b13035ddc1134e87f495b1844f2b3a94ff38377d1a, 549/549 manifest entries.
 G11 source lineage, paired train-only audit/plots/export, searchable ordered editor, mode/approval visibility and draft fidelity. Backend 951 PASS, 1 SKIP, 4 WARNING; Qt gates passed. See HF06_G11_DEVELOPMENT_REPORT.md. Physical Windows/EXE remains pending. Next G12 Scientific Advisor & Provenance.
+
+## Current development checkpoint: HF06-G12-SCIENTIFIC-ADVISOR-PROVENANCE-CANDIDATE (2026-12-20)
+Verified G11 HEAD 9e7569c1feb8382628cb81aad3c431086d3856a3, TREE 487aa07efcbce8ac0f494cbcea1e2e9d221b2f73, ZIP SHA-256 c790c0d86bce7a5553016cfcaf449376c57669d4685b6b66731ffff4c233311a; 574/574 source manifest.
+Training-only scientific advice, current run ledger, explicit artifact and runtime provenance, advanced report provenance, stale export guard and read-only audit JSON. Regression 957 PASS, 1 SKIP, 4 WARNING. See HF06_G12_DEVELOPMENT_REPORT.md. Physical Windows/EXE remains pending. Next G13 Consolidation & Regression.

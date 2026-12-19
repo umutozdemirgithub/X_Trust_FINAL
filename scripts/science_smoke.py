@@ -1,79 +1,78 @@
-"""Actual QML engine gate: dataset, inline workspace, all tabs, copy and themes."""
+"""Native QML scientific dashboard gate with the required approved training protocol."""
 import sys
 from pathlib import Path
-from PySide6.QtCore import QObject, QUrl, QTimer, QMetaObject, Q_ARG
+from PySide6.QtCore import QObject,QUrl,QTimer,QMetaObject
 from PySide6.QtWidgets import QApplication
 from PySide6.QtQml import QQmlApplicationEngine
 from xtrust.ui.quick import Bridge
+from xtrust.application.scientific_audit import sha
 
-app = QApplication(sys.argv)
-bridge = Bridge()
-engine = QQmlApplicationEngine()
-engine.rootContext().setContextProperty("backend", bridge)
-base = Path(__file__).resolve().parents[1]
-engine.load(str(base / "src/xtrust/ui/Studio.qml"))
-if not engine.rootObjects():
-    sys.exit(1)
-root = engine.rootObjects()[0]
-state = {"phase": 0, "tab": 0}
-
+app=QApplication(sys.argv);bridge=Bridge();engine=QQmlApplicationEngine()
+engine.rootContext().setContextProperty("backend",bridge)
+base=Path(__file__).resolve().parents[1]
+engine.load(str(base/"src/xtrust/ui/Studio.qml"));assert engine.rootObjects()
+root=engine.rootObjects()[0];phase=0;tab=0
+def obj(name):
+    o=root.findChild(QObject,name)
+    if o:return o
+    def search(item):
+        if item.objectName()==name:return item
+        for child in item.childItems():
+            found=search(child)
+            if found:return found
+    return search(root.contentItem())
+def setp(name,k,v):assert obj(name).setProperty(k,v)
+def click(name):
+    o=obj(name);assert o and o.property("enabled"),name
+    assert QMetaObject.invokeMethod(o,"clicked")
 def check():
+    global phase,tab
+    if bridge.busy or bridge.prepBusy or bridge.scienceBusy:return
     try:
-        if state["phase"] == 0:
-            if bridge.busy:
-                return
-            assert bridge.profile.get("rows") == 6
-            root.setProperty("sciencePage", True)
-            a=root.findChild(QObject,"scienceVariableA")
-            b=root.findChild(QObject,"scienceVariableB")
-            a.setProperty("currentIndex",1)
-            b.setProperty("currentIndex",3)
-            # Invoke the actual QML Calculate button signal.
-            run=root.findChild(QObject,"runScience")
-            assert QMetaObject.invokeMethod(run,"clicked")
-            assert bridge.scienceBusy or bridge.science
-            state["phase"]=1
-        elif state["phase"] == 1:
-            if bridge.scienceBusy:
-                return
-            assert bridge.science["statistics"]["missing"] == 1
-            assert bridge.science["advice"][0][0] == "Missing cells"
-            root.setProperty("scienceTab",state["tab"])
-            state["phase"]=2
-        else:
-            if state["tab"] == 7:
-                report=root.findChild(QObject,"scienceReportText")
-                assert "Scientific report" in report.property("text")
-                copy=root.findChild(QObject,"copyScienceReport")
-                assert QMetaObject.invokeMethod(copy,"clicked")
-                assert QApplication.clipboard().text() == bridge.reportText(False)
-                root.setProperty("turkish",True)
-                root.setProperty("dark",False)
-                assert QMetaObject.invokeMethod(copy,"clicked")
-                assert "Bilimsel rapor" in QApplication.clipboard().text()
-                root.setProperty("sciencePage",False)
-                assert root.findChild(QObject,"auroraWave").property("visible")
-                print("SCIENTIFIC DASHBOARD QML SMOKE PASS")
-                app.exit(0)
-            else:
-                state["tab"]+=1
-                state["phase"]=1
-    except Exception as exc:
-        print("SCIENTIFIC DASHBOARD QML SMOKE FAIL:",repr(exc))
-        app.exit(1)
-
-bridge.load(QUrl.fromLocalFile(str(base/"DATA_HUB_DEMO.csv")))
-timer=QTimer()
-timer.timeout.connect(check)
-timer.start(160)
+        if phase==0:
+            root.setProperty("rolesPage",True);setp("prepTarget","currentIndex",5)
+            click("continuePreprocessing");click("runPreprocessing")
+        elif phase==1:
+            assert bridge.prepSummary,bridge.prepError
+            click("approvePipeline")
+            setp("cvMode","currentIndex",0);setp("cvK","currentIndex",1);click("createValidation")
+        elif phase==2:
+            assert bridge.validationReady,bridge.labSummary
+            click("approveValidation");assert bridge.approvedProtocolId
+            root.setProperty("prepPage",False);root.setProperty("sciencePage",True)
+            setp("scienceVariableA","currentIndex",0);setp("scienceVariableB","currentIndex",2)
+            click("runScience")
+        elif phase==3:
+            result=bridge.science
+            assert result.get("scope")=="train_only",bridge.scienceError
+            assert result["rows"]==bridge.prepSummary["counts"]["train"]
+            assert result["statistics"]["missing"]>0
+            assert result["advice"][0][0]=="Missing cells"
+            assert result["provenance"]["artifact_sha256"]==sha({k:v for k,v in result.items() if k!="provenance"})
+            for k in ("hist","kde","ecdf","qq"):assert k in result["charts"]
+            root.setProperty("scienceTab",tab)
+            if tab<8:
+                if tab==7:
+                    assert "Scientific report" in obj("scienceReportText").property("text")
+                    click("copyScienceReport")
+                    assert QApplication.clipboard().text()==bridge.reportText(False)
+                tab+=1;return
+            root.setProperty("scienceTab",7)
+            root.setProperty("dark",False);click("toggleStudioLanguage")
+        elif phase==4:
+            assert bridge.workflowStatus["science"]=="CURRENT"
+            click("copyScienceReport")
+            assert "Bilimsel rapor" in QApplication.clipboard().text()
+            assert bridge.scientificAudit().get("receipt_sha256")
+            print("SCIENTIFIC DASHBOARD APPROVED TRAINING + QML REPORT/TR/EN PASS");app.exit(0)
+        phase+=1
+    except Exception:
+        import traceback;traceback.print_exc();app.exit(1)
+bridge.load(QUrl.fromLocalFile(str(base/"PREPROCESSING_MODES_DEMO.csv")))
+timer=QTimer();timer.timeout.connect(check);timer.start(250)
 QTimer.singleShot(40000,lambda:app.exit(2))
 code=app.exec()
-if bridge.worker:
-    bridge.worker.requestInterruption()
-    bridge.worker.wait()
-if bridge.science_worker:
-    bridge.science_worker.wait()
-# Destroy the QML engine before context objects.
-del root
-del engine
+for worker in (bridge.worker,bridge.prep_worker,bridge.lab_worker,bridge.science_worker):
+    if worker:worker.wait()
+del root;del engine
 sys.exit(code)

@@ -1,0 +1,1 @@
+Windows dependency lock structural check: exit 0

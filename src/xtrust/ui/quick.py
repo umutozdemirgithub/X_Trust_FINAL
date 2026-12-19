@@ -19,6 +19,7 @@ from xtrust.application.explorer import Explorer
 from xtrust.application.workflow import Workflow, CHANNELS
 from xtrust.application.data_roles import DataRoleRegistry
 from xtrust.application.provenance import make_provenance, chart_provenance
+from xtrust.application.scientific_audit import audit_receipt, export_receipt, attach_artifact, runtime_identity
 from xtrust.application.unified_catalog import unified_specs
 from xtrust.application.comparison import compare, METRICS
 from xtrust.application.comparison_export import export_comparison
@@ -172,8 +173,8 @@ class Bridge(QObject):
         return {channel: record["run_id"] for channel, record in self.provenance.items()}
 
     def _record_run(self, channel, configuration):
-        upstream = self.provenance.get("prep", {}).get("run_id") if channel in ("model", "comparison", "validation") else None
-        self.provenance[channel] = make_provenance(channel, self.data["sha256"], configuration, upstream)
+        upstream = self.provenance.get("prep", {}).get("run_id") if channel in ("model", "comparison", "validation", "science") else None
+        self.provenance[channel] = {**make_provenance(channel, self.data["sha256"], configuration, upstream), "runtime": runtime_identity()}
 
     def _workflow_start(self, channel, configuration):
         self._record_run(channel, configuration)
@@ -279,6 +280,10 @@ class Bridge(QObject):
         except (ValueError, TypeError, AttributeError) as exc:
             self._cnn_failed(str(exc))
             return
+        try:
+            self.provenance["cnn"] = attach_artifact(self.provenance["cnn"], self.cnn_result, "sequence_report")
+        except (ValueError, TypeError, KeyError) as exc:
+            self.cnn_result = {}; self._cnn_failed(str(exc)); return
         self.cnn_result["provenance"] = self.provenance["cnn"]
         self._workflow_complete("cnn")
         self.cnnChanged.emit()
@@ -536,6 +541,10 @@ class Bridge(QObject):
     @Slot(object)
     def prep_ready(self, result):
         result.manifest["role_identity"] = self.provenance["prep"]["configuration"]["role_identity"]
+        try:
+            self.provenance["prep"] = attach_artifact(self.provenance["prep"], result.manifest, "preprocessing_manifest")
+        except (ValueError, TypeError, KeyError) as exc:
+            self.prep_failed(str(exc)); return
         self.prep_result = result
         self._workflow_complete("prep")
         self.prepChanged.emit()
@@ -604,6 +613,38 @@ class Bridge(QObject):
             count=export_temporal_sorted(self.explorer.records,self.data["columns"],timestamp,group,Path(path))
             return f"CSV saved / kaydedildi: {count}"
         except (OSError,ValueError,TypeError) as exc:return str(exc)
+
+    def _scientific_audit(self):
+        if self._any_busy() or not self.prep_result or not self.workflow.current("prep"):
+            raise ValueError("Current fitted pipeline required")
+        roles = self.role_registry.require_model(self.data["sha256"], self.prep_result.manifest, self.prep_result.manifest.get("role_identity"))
+        approval = self.pipeline_registry.require(self.prep_result, roles) if self.pipelineStatus == "APPROVED" else None
+        protocol = self.protocol_registry.require(roles.dataset_id, roles.identity) if self.workflow.protocol_identity else None
+        return audit_receipt(self.prep_result, self.workflow, self.provenance, approval.identity if approval else None, protocol)
+
+    @Slot(result="QVariantMap")
+    def scientificAudit(self):
+        try:
+            return self._scientific_audit()
+        except (ValueError, TypeError, KeyError, ArithmeticError) as exc:
+            return {"error": str(exc)}
+
+    @Slot(str,result=str)
+    def exportScientificAudit(self, expected_sha):
+        try:
+            receipt = self._scientific_audit()
+            if receipt["receipt_sha256"] != expected_sha:
+                raise ValueError("Audit changed; refresh before export")
+            path, _ = QFileDialog.getSaveFileName(None, "Scientific audit / Bilimsel denetim", "XTRUST_SCIENTIFIC_AUDIT.json", "JSON (*.json)")
+            if not path:
+                return ""
+            current = self._scientific_audit()
+            if current["receipt_sha256"] != expected_sha:
+                raise ValueError("Audit changed; refresh before export")
+            export_receipt(current, path)
+            return "JSON saved / kaydedildi"
+        except (ValueError, TypeError, KeyError, ArithmeticError, OSError) as exc:
+            return str(exc)
 
     @Slot(bool,result=bool)
     def copyPrepManifest(self, turkish):
@@ -687,6 +728,11 @@ class Bridge(QObject):
         if self.lab_channel == "comparison" and self.lab_worker.isInterruptionRequested():
             self._lab_failed("Comparison cancelled; no partial ranking published")
             return
+        if self.lab_channel and result:
+            try:
+                self.provenance[self.lab_channel] = attach_artifact(self.provenance[self.lab_channel], result, self.lab_channel+"_report")
+            except (ValueError, TypeError, KeyError) as exc:
+                self._lab_failed(str(exc)); return
         if self.lab_channel in ("comparison", "multi") and result:
             result = {**result, "provenance": self.provenance[self.lab_channel]}
         if result and result.get("schema")=="xtrust-validation-plan-v1":
@@ -926,7 +972,7 @@ class Bridge(QObject):
         self.model_result=None;self.model_summary={};self.model_error=""
         self.model_worker=LabThread(run_selected_experiment,(self.explorer.records,self.prep_result,roles,self.pipeline_registry,protocol,task,name,mode,k,seed,gap,param,feature_draft,feature_approval),self)
         try:
-            self._workflow_start("model",dict(task=task,model=name,mode=mode,k=k,seed=seed,gap=gap,parameters=param,role_identity=roles.identity,validation_id=protocol.validation_id,split_id=protocol.split_id,pipeline_id=approval.identity))
+            self._workflow_start("model",dict(task=task,model=name,mode=mode,k=k,seed=seed,gap=gap,parameters=param,role_identity=roles.identity,validation_id=protocol.validation_id,split_id=protocol.split_id,pipeline_id=approval.identity,feature_draft=feature_draft,feature_approval_id=None if feature_approval is None else feature_approval.identity,test_confirmed=bool(test_confirmed)))
         except (ValueError, TypeError, KeyError) as exc:
             self.model_worker.deleteLater(); self.model_worker=None
             self._model_failed(str(exc))
@@ -938,6 +984,10 @@ class Bridge(QObject):
 
     @Slot(object)
     def _model_ready(self,result):
+        try:
+            self.provenance["model"] = attach_artifact(self.provenance["model"], result, "model_report")
+        except (ValueError, TypeError, KeyError) as exc:
+            self._model_failed(str(exc)); return
         result={**result,"provenance":self.provenance["model"]}
         self.model_result=result;self.model_summary=overview(result)
         revision = self._workflow_complete("model")
@@ -1009,7 +1059,7 @@ class Bridge(QObject):
             self.science_failure(str(exc)); return
         self.science_worker = ScienceThread(explorer, profile, a, b, self)
         try:
-            self._workflow_start("science",dict(variable_a=a,variable_b=b,validation_id=profile["validation_id"]))
+            self._workflow_start("science",dict(variable_a=a,variable_b=b,validation_id=profile["validation_id"],split_id=profile["split_id"],role_identity=self.workflow.role_identity,scope="train_only"))
         except (ValueError, TypeError, KeyError) as exc:
             self.science_worker.deleteLater(); self.science_worker=None
             self.science_failure(str(exc))
@@ -1022,6 +1072,10 @@ class Bridge(QObject):
 
     @Slot(object)
     def science_result(self, data):
+        try:
+            self.provenance["science"] = attach_artifact(self.provenance["science"], data, "science_dashboard")
+        except (ValueError, TypeError, KeyError) as exc:
+            self.science_failure(str(exc)); return
         self.science_data = {**data,"provenance":self.provenance["science"]}
         self._workflow_complete("science")
         self.scienceChanged.emit()
@@ -1049,6 +1103,10 @@ class Bridge(QObject):
         except (ValueError, TypeError, KeyError) as exc:
             self.science_error = str(exc); self.scienceChanged.emit(); return
         self.science_error = ""
+        self._advanced_run = {**make_provenance("advanced_science", self.data["sha256"],
+            dict(method=method, variable_a=a, variable_b=b, role_identity=roles.identity,
+                 split_id=protocol.split_id, validation_id=protocol.validation_id, scope="train_only"),
+            self.provenance["prep"]["run_id"]), "runtime": runtime_identity()}
         self.science_worker = LabThread(advanced_json, (self.explorer.records, self.prep_result, protocol, method, a, b), self)
         self.science_worker.ready.connect(self.advancedReady)
         self.science_worker.failed.connect(self.advancedFailed)
@@ -1059,7 +1117,20 @@ class Bridge(QObject):
 
     @Slot(object)
     def advancedReady(self, result):
-        self.advancedResult.emit(result)
+        try:
+            run = self._advanced_run
+            config = run["configuration"]
+            if (not self.workflow.current("prep") or self.provenance["prep"]["run_id"] != run["upstream_run_id"]
+                    or self.workflow.role_identity != config["role_identity"]
+                    or self.workflow.protocol_identity != config["validation_id"]):
+                raise ValueError("Advanced analysis became stale; rerun")
+            report = json.loads(result)
+            if report["split_id"] != config["split_id"] or report["validation_id"] != config["validation_id"] or report["scope"] != "train_only":
+                raise ValueError("Advanced analysis provenance mismatch")
+            report["provenance"] = attach_artifact(run, report, "advanced_scientific_report")
+            self.advancedResult.emit(json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False))
+        except (ValueError, TypeError, KeyError, AttributeError) as exc:
+            self.advancedFailed(str(exc))
 
     @Slot(str)
     def advancedFailed(self, error):
