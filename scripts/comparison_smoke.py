@@ -52,7 +52,7 @@ def check():
         elif n==2:
             assert not obj("modelAlgorithm").property("visible")
             assert not obj("runModel").property("visible")
-            assert obj("runComparison").property("visible")
+            assert not obj("runComparison").property("visible")
             for name in ("compare_model_linear","compare_model_ridge","compare_metric_MAE","compare_metric_RMSE","compare_metric_R²"):
                 item=obj(name);assert item,name
                 # Button.click toggles the real checkable control.
@@ -62,6 +62,8 @@ def check():
         elif n==3:
             field=obj("compare_param_ridge_alpha");assert field
             field.setProperty("text","2.5");assert QMetaObject.invokeMethod(field,"textEdited")
+            click("continueTraining")
+            assert obj("runComparison").property("visible")
             click("runComparison");state["phase"]=4
         elif n==4:
             r=bridge.labSummary;assert r.get("kind")=="comparison",r.get("error")
@@ -80,7 +82,13 @@ def check():
                 path=Path(td.name)/("comparison."+fmt)
                 with patch.object(QFileDialog,"getSaveFileName",return_value=(str(path),fmt)):click("comparisonExport_"+fmt)
                 assert path.is_file() and path.stat().st_size>0
-            obj("modelPane").setProperty("tab",0)
+            assert bridge.workflowStatus["comparison"] == "CURRENT"
+            obj("modelSeed").setProperty("text","43")
+            assert bridge.workflowStatus["comparison"] == "STALE"
+            assert not obj("comparisonExport_json").property("enabled")
+            with patch.object(QFileDialog,"getSaveFileName",side_effect=AssertionError("stale comparison opened dialog")):
+                assert not bridge.exportComparison(False,"json")
+            obj("modelPane").setProperty("tab",1)
             click("runComparison");bridge.cancelComparison();state["phase"]=6
         else:
             assert bridge.labSummary.get("kind")!="comparison", "Cancelled result published"

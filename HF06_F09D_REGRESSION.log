@@ -1,0 +1,18 @@
+........................................................................ [ 14%]
+........................................................................ [ 28%]
+........................................................................ [ 42%]
+........................................................................ [ 56%]
+........................................................................ [ 71%]
+........................................................................ [ 85%]
+.................................................s...................... [ 99%]
+..                                                                       [100%]
+=============================== warnings summary ===============================
+tests/test_multioutput_catalog.py::test_catalog[multilabel-mlp]
+tests/test_multioutput_catalog.py::test_catalog[multilabel-mlp]
+tests/test_multioutput_catalog.py::test_catalog[multioutput_regression-mlp]
+tests/test_multioutput_catalog.py::test_catalog[multioutput_regression-mlp]
+  /opt/pyvenv/lib/python3.13/site-packages/sklearn/neural_network/_multilayer_perceptron.py:785: ConvergenceWarning: Stochastic Optimizer: Maximum iterations (20) reached and the optimization hasn't converged yet.
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+505 passed, 2 skipped, 4 warnings in 21.23s

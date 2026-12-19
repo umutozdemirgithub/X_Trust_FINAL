@@ -16,14 +16,22 @@ from xtrust.ui.chart_export import write_chart_png
 
 
 from xtrust.application.explorer import Explorer
+from xtrust.application.workflow import Workflow, CHANNELS
+from xtrust.application.data_roles import DataRoleRegistry
+from xtrust.application.provenance import make_provenance, chart_provenance
+from xtrust.application.unified_catalog import unified_specs
 from xtrust.application.comparison import compare, METRICS
 from xtrust.application.comparison_export import export_comparison
 from xtrust.application.multioutput import run_numeric_holdout, export_holdout_report
 from xtrust.application.scientific import report
+from xtrust.application.analysis_scope import training_snapshot
+from xtrust.application.advanced_analysis import advanced_json
 
 
 from xtrust.application.dashboard import dashboard, report_text
-from xtrust.application.model_training import run_experiment, overview, export_experiment, report_text as model_report, model_specs
+from xtrust.application.model_training import run_selected_experiment, overview, export_experiment, report_text as model_report, model_specs
+from xtrust.application.pipeline_registry import PipelineRegistry
+from xtrust.application.locked_protocol import LockedProtocol, ProtocolRegistry, training_plan, save_protocol
 from xtrust.application.preprocessing import prepare, preview as prep_preview, export_bundle, save_plan, load_plan, save_fitted, transform_to_csv, plan_validation, export_validation
 
 
@@ -67,12 +75,18 @@ class LabThread(QThread):
     def run(self):
         try:
             if self.task is compare:
-                self.ready.emit(self.task(*self.args, progress=self.progress.emit, cancelled=self.isInterruptionRequested))
+                self.ready.emit(self.task(*self.args[:-1], protocol=self.args[-2], feature_context=self.args[-1], progress=self.progress.emit, cancelled=self.isInterruptionRequested))
             else:self.ready.emit(self.task(*self.args))
         except (ValueError,ArithmeticError,TypeError,KeyError,OSError,IndexError,RecursionError,ImportError,RuntimeError) as exc:self.failed.emit(str(exc))
 
 
+from xtrust.application.sequence_training import run_csv_sequence, normalize_ui_features, validate_sequence_roles
+from xtrust.application.sequence_training import sequence_specs
+
+
 class Bridge(QObject):
+    workflowChanged = Signal()
+    cnnChanged = Signal()
     changed = Signal()
     telemetryChanged = Signal()
     scienceChanged = Signal()
@@ -81,6 +95,16 @@ class Bridge(QObject):
 
     def __init__(self):
         super().__init__()
+        self.workflow = Workflow()
+        self.role_registry = DataRoleRegistry(self.workflow)
+        self.protocol_registry = ProtocolRegistry(self.workflow)
+        self.pipeline_registry = PipelineRegistry()
+        self.provenance = {}
+        self.model_revisions = {}
+        self.lab_channel = None
+        self.cnn_worker = None
+        self.cnn_result = {}
+        self.cnn_error = ""
         self.worker = None
         self.science_worker = None
         self.prep_worker = None
@@ -108,6 +132,153 @@ class Bridge(QObject):
         psutil.cpu_percent(None)
         self.timer.start(1000)
 
+    @Property("QVariantMap", notify=workflowChanged)
+    def workflowStatus(self):
+        return self.workflow.snapshot()
+
+    @Slot(str, str)
+    def updateWorkflow(self, channel, config):
+        if channel in CHANNELS and self.workflow.update(channel, config):
+            if channel == "prep": self.pipeline_registry.invalidate()
+            self.workflowChanged.emit()
+
+    @Slot(str, int, "QVariantList", int, int, int)
+    def publishDataRoles(self, dataset_id, target, features, timestamp, group, identifier):
+        if not dataset_id or dataset_id != self.data.get("sha256"):
+            changed = self.role_registry.clear()
+        else:
+            changed = self.role_registry.publish_draft(dataset_id, self.data["columns"], target, features, timestamp, group, identifier)
+        if changed:
+            self.pipeline_registry.invalidate()
+            self.workflowChanged.emit()
+
+    @Property("QVariantMap", notify=workflowChanged)
+    def workflowRunIds(self):
+        return {channel: record["run_id"] for channel, record in self.provenance.items()}
+
+    def _record_run(self, channel, configuration):
+        upstream = self.provenance.get("prep", {}).get("run_id") if channel in ("model", "comparison", "validation") else None
+        self.provenance[channel] = make_provenance(channel, self.data["sha256"], configuration, upstream)
+
+    def _workflow_start(self, channel, configuration):
+        self._record_run(channel, configuration)
+        self.workflow.start(channel)
+        self.workflowChanged.emit()
+
+    def _workflow_complete(self, channel):
+        revision = self.workflow.complete(channel)
+        self.workflowChanged.emit()
+        return revision
+
+    def _workflow_fail(self, channel, cancelled=False):
+        self.workflow.fail(channel, cancelled)
+        self.workflowChanged.emit()
+
+    def _any_busy(self):
+        return bool(self.running or self.cnn_worker or self.science_worker or
+                    self.prep_worker or self.lab_worker or self.model_worker)
+
+    @Property(bool, notify=cnnChanged)
+    def cnnBusy(self):
+        return self.cnn_worker is not None
+
+    @Property(str, notify=cnnChanged)
+    def cnnReport(self):
+        return self.cnn_error or (json.dumps(self.cnn_result, ensure_ascii=False, indent=2) if self.cnn_result else "")
+
+    @Property("QVariantList", notify=cnnChanged)
+    def cnnRanking(self):
+        from xtrust.application.sequence_training import arena_summary
+        return arena_summary(self.cnn_result)
+
+    @Property("QVariantList", notify=cnnChanged)
+    def cnnPredictions(self):
+        from xtrust.application.sequence_training import prediction_series
+        return prediction_series(self.cnn_result)
+
+    @Slot(result=str)
+    def exportArenaCSV(self):
+        from xtrust.application.sequence_training import arena_csv
+        if self._any_busy() or not self.workflow.current("cnn") or not self.cnnRanking:
+            return "No Arena results"
+        path, _ = QFileDialog.getSaveFileName(None, "Arena predictions", "arena_predictions.csv", "CSV (*.csv)")
+        if not path:
+            return "Cancelled"
+        try:
+            payload = arena_csv(self.cnn_result).encode("utf-8-sig")
+            with Path(path).open("xb") as stream:stream.write(payload)
+            return path
+        except (OSError, ValueError) as exc:
+            return str(exc)
+
+    @Property("QVariantList", notify=cnnChanged)
+    def cnnFolds(self):
+        return self.cnn_result.get("folds", [])
+
+    @Slot(result=str)
+    def exportCNN(self):
+        if self._any_busy() or not self.workflow.current("cnn") or not self.cnn_result:
+            return ""
+        path, _ = QFileDialog.getSaveFileName(None, "CNN experiment", "cnn_experiment.json", "JSON (*.json)")
+        if not path:
+            return ""
+        try:
+            payload = json.dumps(self.cnn_result, ensure_ascii=False, indent=2, allow_nan=False)
+            with Path(path).open("x", encoding="utf-8") as stream:stream.write(payload)
+        except (OSError, ValueError) as exc:
+            return str(exc)
+        return path
+
+    @Slot(str, result="QVariantList")
+    def cnnSpecs(self, task):
+        return sequence_specs(task)[0]["parameters"]
+
+    @Slot(str,int,"QVariantList",int,int,"QVariantMap",int,bool,int,int)
+    def runCNN(self, task, target, features, time, group, values, seed, arena, train_pct, val_pct):
+        if not self.explorer or self._any_busy():
+            return
+        self.cnn_result = {}; self.cnn_error = ""
+        try:
+            features = normalize_ui_features(features, len(self.data["columns"]))
+            validate_sequence_roles(target, features, time, group, len(self.data["columns"]))
+            roles = self.role_registry.require_cnn(self.data["sha256"], target, features, time, group)
+        except (ValueError, TypeError) as exc:
+            self._cnn_failed(str(exc))
+            return
+        self.cnn_worker = LabThread(run_csv_sequence, (self.explorer.records, self.data["columns"], task, target, list(features), time, group, dict(values), seed, arena, train_pct, val_pct), self)
+        try:
+            self._workflow_start("cnn", dict(role_identity=roles.identity,task=task,target=target,features=list(features),timestamp=time,group=group,parameters=dict(values),seed=seed,arena=arena,train_pct=train_pct,validation_pct=val_pct))
+        except (ValueError, TypeError, KeyError) as exc:
+            self.cnn_worker.deleteLater(); self.cnn_worker=None
+            self._cnn_failed(str(exc))
+            return
+        self.cnn_worker.ready.connect(self._cnn_ready)
+        self.cnn_worker.failed.connect(self._cnn_failed)
+        self.cnn_worker.finished.connect(self._cnn_finished)
+        self.cnnChanged.emit(); self.prepChanged.emit(); self.cnn_worker.start()
+
+    @Slot(object)
+    def _cnn_ready(self, result):
+        try:
+            self.cnn_result = json.loads(json.dumps(result, default=lambda v: v.tolist(), allow_nan=False))
+        except (ValueError, TypeError, AttributeError) as exc:
+            self._cnn_failed(str(exc))
+            return
+        self.cnn_result["provenance"] = self.provenance["cnn"]
+        self._workflow_complete("cnn")
+        self.cnnChanged.emit()
+
+    @Slot(str)
+    def _cnn_failed(self, error):
+        self._workflow_fail("cnn")
+        self.cnn_error = error; self.cnnChanged.emit()
+
+    @Slot()
+    def _cnn_finished(self):
+        if self.workflow.status("cnn") == "RUNNING":
+            self._cnn_failed("CNN worker exited without a result or error signal")
+        self.cnn_worker.deleteLater(); self.cnn_worker = None; self.cnnChanged.emit(); self.prepChanged.emit()
+
     @Slot()
     def sample(self):
         try:
@@ -124,8 +295,21 @@ class Bridge(QObject):
     def copyText(self, text):
         QApplication.clipboard().setText(text)
 
-    @Slot(str, str, bool, result=str)
-    def saveChartPng(self, data_url, heading, turkish):
+    @Slot(str, str, bool, str, str, str, result=str)
+    def saveWorkflowChart(self, data_url, heading, turkish, channel, run_id, descriptor):
+        if not self._chart_current(channel, run_id):
+            return "Eski sonuç: yeniden çalıştırın." if turkish else "Stale result: rerun first."
+        try:
+            metadata = chart_provenance(self.provenance[channel], heading, descriptor)
+        except (ValueError, TypeError):
+            return "Geçersiz grafik." if turkish else "Invalid chart."
+        return self._save_chart(data_url, heading, turkish, metadata, channel, run_id)
+
+    def _chart_current(self, channel, run_id):
+        return (channel in CHANNELS and not self._any_busy() and self.workflow.current(channel)
+                and self.provenance.get(channel, {}).get("run_id") == run_id)
+
+    def _save_chart(self, data_url, heading, turkish, metadata, channel, run_id):
         name = re.sub(r"[^\w.-]+", "_", heading).strip("_") or "chart"
         dialog = QFileDialog(None, "Grafiği kaydet" if turkish else "Save chart")
         dialog.setAcceptMode(QFileDialog.AcceptMode.AcceptSave)
@@ -135,8 +319,10 @@ class Bridge(QObject):
         if not dialog.exec():
             return ""
         path = Path(dialog.selectedFiles()[0])
+        if not self._chart_current(channel, run_id):
+            return "Eski sonuç: yeniden çalıştırın." if turkish else "Stale result: rerun first."
         try:
-            write_chart_png(path, data_url)
+            write_chart_png(path, data_url, metadata)
         except (ValueError, OSError):
             return "Kaydedilemedi; yeni bir dosya adı seçin." if turkish else "Could not save; choose a new filename."
         return "PNG kaydedildi." if turkish else "PNG saved."
@@ -169,8 +355,10 @@ class Bridge(QObject):
 
     @Slot(QUrl)
     def load(self, url):
-        if self.running or self.science_worker or self.prep_worker or self.lab_worker or self.model_worker or not url.isLocalFile():
+        if self.cnn_worker or self.running or self.science_worker or self.prep_worker or self.lab_worker or self.model_worker or not url.isLocalFile():
             return
+        self.pipeline_registry.invalidate(); self.role_registry.clear(); self.workflow.reset(); self.model_revisions.clear(); self.provenance.clear(); self.workflowChanged.emit()
+        self.cnn_result = {}; self.cnn_error = ""; self.cnnChanged.emit()
         self.data = {}
         self.model_result = None
         self.model_summary = {}
@@ -246,7 +434,7 @@ class Bridge(QObject):
 
     @Property(bool, notify=prepChanged)
     def prepBusy(self):
-        return self.prep_worker is not None or self.lab_worker is not None or self.model_worker is not None
+        return self.prep_worker is not None or self.lab_worker is not None or self.model_worker is not None or self.cnn_worker is not None
 
     @Property('QVariantMap', notify=prepChanged)
     def prepSummary(self):
@@ -270,18 +458,32 @@ class Bridge(QObject):
 
     @Slot(int,int,str,int,int,int,bool,'QVariantList',int,'QVariantList',int)
     def runPrepRoles(self,target,group,mode,train,val,seed,dedup,steps,timestamp,excluded,identifier):
-        if self.explorer is None or self.running or self.prep_worker or self.science_worker or self.lab_worker or self.model_worker:
+        if self.explorer is None or self._any_busy():
+            return
+        try:
+            roles = self.role_registry.require_preprocessing(self.data["sha256"], target, group, timestamp, identifier, excluded, [dict(s) for s in steps], mode)
+        except (ValueError, TypeError, KeyError) as exc:
+            self.prep_error = str(exc)
+            self.prepChanged.emit()
             return
         self.model_result = None
         self.model_summary = {}
         self.model_error = ""
         self.modelChanged.emit()
+        self.pipeline_registry.invalidate()
         self.prep_result = None
         self.validation_plan = None
         self.lab_message = {}
         self.prep_error = ""
         args = (self.explorer.records, self.data["columns"], self.data["sha256"], target, group, mode, train, val, seed, dedup, [dict(s) for s in steps],timestamp,list(excluded))
         self.prep_worker = PrepThread(args,self,identifier)
+        try:
+            self._workflow_start("prep", dict(target=target,group=group,mode=mode,train=train,validation=val,seed=seed,dedup=dedup,steps=[dict(s) for s in steps],timestamp=timestamp,excluded=list(excluded),identifier=identifier,role_identity=roles.identity))
+        except (ValueError, TypeError, KeyError) as exc:
+            self.prep_worker.deleteLater(); self.prep_worker=None
+            self.prep_failed(str(exc))
+            return
+        self.workflow.clear("model"); self.workflow.clear("comparison"); self.workflow.clear("validation"); self.workflow.clear("multi"); self.workflowChanged.emit()
         self.prep_worker.ready.connect(self.prep_ready)
         self.prep_worker.failed.connect(self.prep_failed)
         self.prep_worker.finished.connect(self.prep_finished)
@@ -290,16 +492,20 @@ class Bridge(QObject):
 
     @Slot(object)
     def prep_ready(self, result):
+        result.manifest["role_identity"] = self.provenance["prep"]["configuration"]["role_identity"]
         self.prep_result = result
+        self._workflow_complete("prep")
         self.prepChanged.emit()
 
     @Slot(str)
     def prep_failed(self, error):
+        self._workflow_fail("prep")
         self.prep_error = error
         self.prepChanged.emit()
 
     @Slot()
     def prep_finished(self):
+        if self.workflow.status("prep") == "RUNNING": self._workflow_fail("prep")
         self.prep_worker.deleteLater()
         self.prep_worker = None
         self.prepChanged.emit()
@@ -320,7 +526,7 @@ class Bridge(QObject):
 
     @Slot(bool,result=bool)
     def copyPrepManifest(self, turkish):
-        if not self.prep_result:
+        if not self.prep_result or not self.workflow.current("prep") or self._any_busy():
             return False
         text=json.dumps(self.prep_result.manifest,ensure_ascii=False,indent=2,allow_nan=False)
         QApplication.clipboard().setText(text)
@@ -328,7 +534,7 @@ class Bridge(QObject):
 
     @Slot(bool,result=str)
     def exportPrep(self,turkish):
-        if not self.prep_result or self.prep_worker:
+        if not self.prep_result or not self.workflow.current("prep") or self._any_busy():
             return ""
         dialog=QFileDialog(None,"Bölümleri dışa aktar" if turkish else "Export data partitions")
         dialog.setAcceptMode(QFileDialog.AcceptMode.AcceptSave)
@@ -345,7 +551,7 @@ class Bridge(QObject):
 
     @Slot(str,bool,result=str)
     def savePrepPlan(self,plan,turkish):
-        if not self.explorer or self.prep_worker:return ""
+        if not self.explorer or self._any_busy():return ""
         path,_=QFileDialog.getSaveFileName(None,"İşlem taslağını kaydet" if turkish else "Save pipeline draft","XTRUST_PIPELINE.json","JSON (*.json)")
         if not path:return ""
         try:
@@ -356,7 +562,7 @@ class Bridge(QObject):
 
     @Slot(bool,result='QVariantMap')
     def loadPrepPlan(self,turkish):
-        if not self.explorer or self.prep_worker:return {}
+        if not self.explorer or self._any_busy():return {}
         path,_=QFileDialog.getOpenFileName(None,"İşlem taslağını aç" if turkish else "Load pipeline draft","","JSON (*.json)")
         if not path:return {}
         try:return load_plan(self.data["columns"],Path(path))
@@ -366,14 +572,28 @@ class Bridge(QObject):
     def labSummary(self):
         return self.lab_message
 
-    @Property(bool,notify=prepChanged)
+    @Property(bool,notify=workflowChanged)
     def validationReady(self):
-        return self.validation_plan is not None
+        return self.validation_plan is not None and self.workflow.current("validation")
 
-    def _lab_start(self,task,args):
-        if self.running or self.prep_worker or self.science_worker or self.lab_worker or self.model_worker:return
+    def _lab_start(self,task,args,configuration=None):
+        if self._any_busy():return
         self.lab_message={}
+        self.workflow.clear("comparison")
+        self.workflow.clear("multi")
+        self.lab_channel = {compare:"comparison", run_numeric_holdout:"multi", plan_validation:"validation"}.get(task)
         self.lab_worker=LabThread(task,args,self)
+        if self.lab_channel:
+            try:
+                self._record_run(self.lab_channel, configuration)
+                self.workflow.start(self.lab_channel)
+            except (ValueError, TypeError, KeyError) as exc:
+                self.workflow.fail(self.lab_channel)
+                self.lab_worker.deleteLater(); self.lab_worker=None; self.lab_channel=None
+                self.lab_message={"error":str(exc)}
+                self.workflowChanged.emit(); self.prepChanged.emit()
+                return
+        self.workflowChanged.emit()
         self.comparison_progress = {}
         self.lab_worker.progress.connect(self._comparison_progress)
         self.lab_worker.ready.connect(self._lab_ready)
@@ -383,29 +603,39 @@ class Bridge(QObject):
 
     @Slot(object)
     def _lab_ready(self,result):
+        if self.lab_channel == "comparison" and self.lab_worker.isInterruptionRequested():
+            self._lab_failed("Comparison cancelled; no partial ranking published")
+            return
+        if self.lab_channel in ("comparison", "multi") and result:
+            result = {**result, "provenance": self.provenance[self.lab_channel]}
         if result and result.get("schema")=="xtrust-validation-plan-v1":
             self.validation_plan=result
             self.lab_message={**result,"folds":[{k:v for k,v in f.items() if k not in ("train_ids","validation_ids")} for f in result["folds"]]}
         else:self.lab_message=result or {"kind":"saved"}
+        if self.lab_channel:
+            self._workflow_complete(self.lab_channel)
         self.prepChanged.emit()
 
     @Slot(str)
     def _lab_failed(self,error):
+        if self.lab_channel:
+            self._workflow_fail(self.lab_channel, self.lab_channel == "comparison" and self.lab_worker.isInterruptionRequested())
         self.lab_message={"error":error};self.prepChanged.emit()
 
     @Slot()
     def _lab_finished(self):
-        self.lab_worker.deleteLater();self.lab_worker=None;self.prepChanged.emit()
+        if self.lab_channel and self.workflow.status(self.lab_channel) == "RUNNING": self._workflow_fail(self.lab_channel)
+        self.lab_worker.deleteLater();self.lab_worker=None;self.lab_channel=None;self.prepChanged.emit()
 
     @Slot(bool)
     def saveFitted(self,turkish):
-        if not self.prep_result or self.prepBusy or not self.prep_result.manifest.get("fitted_exportable"):return
+        if not self.prep_result or self._any_busy() or not self.workflow.current("prep") or not self.prep_result.manifest.get("fitted_exportable"):return
         path,_=QFileDialog.getSaveFileName(None,"Eğitilmiş pipeline" if turkish else "Save fitted pipeline","XTRUST_FITTED.json","JSON (*.json)")
         if path:self._lab_start(save_fitted,(self.prep_result,Path(path)))
 
     @Slot(bool)
     def applyFitted(self,turkish):
-        if not self.explorer or self.prepBusy or self.science_worker:return
+        if not self.explorer or self._any_busy():return
         src,_=QFileDialog.getOpenFileName(None,"Eğitilmiş pipeline aç" if turkish else "Open fitted pipeline","","JSON (*.json)")
         if not src:return
         dst,_=QFileDialog.getSaveFileName(None,"Yeni CSV kaydet" if turkish else "Save transformed CSV","XTRUST_TRANSFORMED.csv","CSV (*.csv)")
@@ -413,13 +643,57 @@ class Bridge(QObject):
 
     @Slot(str,int,int,int,int)
     def createValidation(self,mode,k,seed,timestamp,gap):
-        if not self.prep_result or self.prepBusy or self.science_worker:return
+        if not self.prep_result or self._any_busy() or not self.workflow.current("prep"):return
+        self.protocol_registry.revoke()
+        self.workflowChanged.emit()
         self.validation_plan=None
-        self._lab_start(plan_validation,(self.explorer.records,self.prep_result,mode,k,seed,timestamp,gap))
+        self._lab_start(plan_validation,(self.explorer.records,self.prep_result,mode,k,seed,timestamp,gap),dict(mode=mode,k=k,seed=seed,timestamp=timestamp,gap=gap))
+
+    @Property(str, notify=workflowChanged)
+    def pipelineStatus(self):
+        if self.prep_result is not None and self.workflow.current("prep"):
+            return self.pipeline_registry.status
+        return "STALE" if self.pipeline_registry.approved else "NOT_RUN"
+
+    @Slot(result=str)
+    def approvePipeline(self):
+        if self._any_busy() or self.prep_result is None or not self.workflow.current("prep"):
+            return "Current fitted pipeline required"
+        try:
+            m = self.prep_result.manifest
+            roles = self.role_registry.require_model(self.data["sha256"], m, m.get("role_identity"))
+            self.pipeline_registry.publish(roles.dataset_id, roles.identity, LockedProtocol.from_prepared(self.prep_result).split_id, m["pipeline_spec"])
+            self.pipeline_registry.approve(self.prep_result, roles)
+            self.workflowChanged.emit()
+            return "Pipeline approved / Pipeline onaylandı"
+        except (ValueError, TypeError, KeyError) as exc:
+            return str(exc)
+
+    @Property(str, notify=workflowChanged)
+    def approvedProtocolId(self):
+        return self.workflow.protocol_identity or ""
+
+    @Slot(str, result=str)
+    def approveValidation(self, expected_id):
+        if self._any_busy() or not self.validationReady or not self.workflow.current("prep"):
+            return "Current validation plan required"
+        try:
+            protocol = LockedProtocol.from_prepared(self.prep_result).with_validation(self.validation_plan)
+            if protocol.validation_id != expected_id:
+                raise ValueError("Validation plan changed")
+            self.protocol_registry.stage(protocol)
+            from PySide6.QtCore import QStandardPaths
+            archive = Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation)) / "protocols"
+            save_protocol(protocol, archive)
+            self.protocol_registry.approve(protocol.validation_id)
+            self.workflowChanged.emit()
+            return "Protocol locked / Protokol kilitlendi"
+        except (ValueError, KeyError, TypeError, OSError) as exc:
+            return str(exc)
 
     @Slot(bool,result=str)
     def exportValidation(self,turkish):
-        if not self.validation_plan or self.prepBusy:return ""
+        if not self.validation_plan or self._any_busy() or not self.workflow.current("validation"):return ""
         path,_=QFileDialog.getSaveFileName(None,"Fold planı kaydet" if turkish else "Save fold indices","XTRUST_FOLDS.json","JSON (*.json)")
         if not path:return ""
         try:export_validation(self.validation_plan,path);return "JSON kaydedildi." if turkish else "JSON saved."
@@ -444,14 +718,22 @@ class Bridge(QObject):
     @Slot("QVariantList", "QVariantList", str, str)
     @Slot("QVariantList", "QVariantList", str, str, "QVariantList")
     def runMultiTarget(self, features, targets, task, name, protected=()):
-        if not self.explorer or self.running or self.science_worker or self.prepBusy:
+        if not self.explorer or self._any_busy():
             return
         self.lab_message = {}
-        self._lab_start(run_numeric_holdout, (self.explorer.records, list(features), list(targets), task, 42, name, list(protected)))
+        try:
+            roles = self.role_registry.publish_multi(self.data["sha256"], list(features), list(targets))
+            protected = sorted(set(protected) | {roles.columns[i] for i in (roles.identifier, roles.group, roles.timestamp) if i >= 0})
+        except (ValueError, TypeError) as exc:
+            self.workflow.fail("multi")
+            self.lab_message = {"error": str(exc)}
+            self.workflowChanged.emit(); self.prepChanged.emit()
+            return
+        self._lab_start(run_numeric_holdout, (self.explorer.records, list(features), list(targets), task, 42, name, list(protected)),dict(features=list(features),targets=list(targets),task=task,seed=42,model=name,protected=list(protected),role_identity=roles.identity))
 
     @Slot(bool, result=str)
     def exportMultiTarget(self, turkish):
-        if self.prepBusy or self.lab_message.get("validation_mode") != "random_holdout_75_25":
+        if self._any_busy() or not self.workflow.current("multi") or self.lab_message.get("validation_mode") != "random_holdout_75_25":
             return ""
         path, _ = QFileDialog.getSaveFileName(None, "Raporu kaydet" if turkish else "Save report", "XTRUST_MULTITARGET.json", "JSON (*.json)")
         if not path:
@@ -464,7 +746,7 @@ class Bridge(QObject):
 
     @Slot(bool, str, result=str)
     def exportComparison(self, turkish, fmt):
-        if self.prepBusy or self.lab_message.get('kind') != 'comparison' or fmt not in ('json', 'csv', 'xlsx'):
+        if self._any_busy() or not self.workflow.current('comparison') or self.lab_message.get('kind') != 'comparison' or fmt not in ('json', 'csv', 'xlsx'):
             return ''
         path, _ = QFileDialog.getSaveFileName(None, 'Karşılaştırmayı kaydet' if turkish else 'Save comparison', 'XTRUST_COMPARISON.' + fmt, fmt.upper() + ' (*.' + fmt + ')')
         if not path:
@@ -499,9 +781,28 @@ class Bridge(QObject):
 
     @Slot(str,"QVariantList","QVariantList",str,int,int,int)
     def runComparison(self, task, models, metrics, mode, k, seed, gap):
-        if not self.explorer or self.prep_result is None or self.prepBusy or self.running or self.science_worker:
+        self._run_comparison(task, models, metrics, mode, k, seed, gap)
+
+    @Slot(str,"QVariantList","QVariantList",str,int,int,int,str,str)
+    def runFeatureComparison(self, task, models, metrics, mode, k, seed, gap, draft, snapshot):
+        from xtrust.application.feature_training import FeatureApproval
+        self._run_comparison(task, models, metrics, mode, k, seed, gap, draft, FeatureApproval(snapshot))
+
+    def _run_comparison(self, task, models, metrics, mode, k, seed, gap, draft=None, feature_approval=None):
+        if not self.explorer or self.prep_result is None or self._any_busy() or not self.workflow.current("prep"):
             return
-        self._lab_start(compare, (self.explorer.records, self.prep_result, task, list(models), list(metrics), mode, k, seed, gap))
+        try:
+            roles = self.role_registry.require_model(self.data["sha256"], self.prep_result.manifest, self.prep_result.manifest.get("role_identity"))
+            protocol = self.protocol_registry.require(self.data["sha256"], roles.identity)
+            approval = self.pipeline_registry.require(self.prep_result, roles)
+            training_plan(protocol, self.prep_result, mode, k, seed, gap)
+        except (ValueError, TypeError, KeyError) as exc:
+            self.lab_message = {"error": str(exc)}; self.prepChanged.emit(); return
+        self._lab_start(compare, (self.explorer.records, self.prep_result, task, list(models), list(metrics), mode, k, seed, gap, protocol, None if draft is None else (roles,self.pipeline_registry,draft,feature_approval)),dict(feature_draft=draft,feature_approval_id=None if feature_approval is None else feature_approval.identity,task=task,models=list(models),metrics=list(metrics),mode=mode,k=k,seed=seed,gap=gap,role_identity=roles.identity,validation_id=protocol.validation_id,split_id=protocol.split_id,pipeline_id=approval.identity))
+
+    @Slot(str,result="QVariantList")
+    def unifiedSpecs(self, task):
+        return unified_specs(task)
 
     @Slot(str,result="QVariantList")
     def modelSpecs(self,task):
@@ -511,14 +812,44 @@ class Bridge(QObject):
     def runModelConfigured(self,task,name,mode,k,seed,gap,params,test_confirmed):
         self.runModel(task,name,mode,k,seed,gap,dict(params),test_confirmed)
 
+    @Slot(str,str,str,int,int,int,"QVariantMap",bool,str,str)
+    def runFeatureModelConfigured(self,task,name,mode,k,seed,gap,params,test_confirmed,draft,approval_snapshot):
+        from xtrust.application.feature_training import FeatureApproval
+        self.runModel(task,name,mode,k,seed,gap,dict(params),test_confirmed,draft,FeatureApproval(approval_snapshot))
+
+    @Slot(str,result=str)
+    def approveFeatureDraft(self,draft):
+        try:
+            from xtrust.application.feature_training import approve_feature_steps
+            roles = self.role_registry.require_model(self.data["sha256"], self.prep_result.manifest, self.prep_result.manifest.get("role_identity"))
+            protocol = self.protocol_registry.require(self.data["sha256"], roles.identity)
+            steps = json.loads(draft)
+            if not isinstance(steps,list) or not steps: raise ValueError("Nonempty feature draft required")
+            return approve_feature_steps(self.prep_result,roles,self.pipeline_registry,protocol,steps).snapshot
+        except (ValueError,TypeError,KeyError,AttributeError) as exc:
+            self.model_error=str(exc); self.modelChanged.emit(); return ""
+
     @Slot(str,str,str,int,int,int,float,bool)
-    def runModel(self,task,name,mode,k,seed,gap,param,test_confirmed):
-        if self.prep_result is None or self.explorer is None or self.running or self.science_worker or self.prepBusy:return
-        self.model_result=None;self.model_summary={};self.model_error=""
+    def runModel(self,task,name,mode,k,seed,gap,param,test_confirmed,feature_draft=None,feature_approval=None):
+        if self.prep_result is None or self.explorer is None or self._any_busy() or not self.workflow.current("prep"):return
+        try:
+            roles = self.role_registry.require_model(self.data["sha256"], self.prep_result.manifest, self.prep_result.manifest.get("role_identity"))
+            protocol = self.protocol_registry.require(self.data["sha256"], roles.identity)
+            approval = self.pipeline_registry.require(self.prep_result, roles)
+            training_plan(protocol, self.prep_result, mode, k, seed, gap)
+        except (ValueError, TypeError, KeyError) as exc:
+            self.model_error = str(exc); self.modelChanged.emit(); return
         if mode=="test" and not test_confirmed:
             self.model_error="Independent test requires explicit confirmation."
             self.modelChanged.emit();return
-        self.model_worker=LabThread(run_experiment,(self.explorer.records,self.prep_result,task,name,mode,k,seed,gap,param),self)
+        self.model_result=None;self.model_summary={};self.model_error=""
+        self.model_worker=LabThread(run_selected_experiment,(self.explorer.records,self.prep_result,roles,self.pipeline_registry,protocol,task,name,mode,k,seed,gap,param,feature_draft,feature_approval),self)
+        try:
+            self._workflow_start("model",dict(task=task,model=name,mode=mode,k=k,seed=seed,gap=gap,parameters=param,role_identity=roles.identity,validation_id=protocol.validation_id,split_id=protocol.split_id,pipeline_id=approval.identity))
+        except (ValueError, TypeError, KeyError) as exc:
+            self.model_worker.deleteLater(); self.model_worker=None
+            self._model_failed(str(exc))
+            return
         self.model_worker.ready.connect(self._model_ready)
         self.model_worker.failed.connect(self._model_failed)
         self.model_worker.finished.connect(self._model_finished)
@@ -526,41 +857,49 @@ class Bridge(QObject):
 
     @Slot(object)
     def _model_ready(self,result):
+        result={**result,"provenance":self.provenance["model"]}
         self.model_result=result;self.model_summary=overview(result)
+        revision = self._workflow_complete("model")
+        self.model_revisions[result["id"]] = revision
         self.model_history=([result]+self.model_history)[:10]
+        self.model_revisions = {r["id"]: self.model_revisions[r["id"]] for r in self.model_history}
         self.modelChanged.emit()
 
     @Slot(str)
     def _model_failed(self,error):
+        self._workflow_fail("model")
         self.model_error=error;self.modelChanged.emit()
 
     @Slot()
     def _model_finished(self):
+        if self.workflow.status("model") == "RUNNING": self._workflow_fail("model")
         self.model_worker.deleteLater();self.model_worker=None
         self.modelChanged.emit();self.prepChanged.emit()
 
     @Slot(int)
     def selectExperiment(self,index):
-        if self.modelBusy or not 0<=index<len(self.model_history):return
+        if self._any_busy() or not 0<=index<len(self.model_history):return
         self.model_result=self.model_history[index];self.model_summary=overview(self.model_result);self.model_error=""
+        self.provenance["model"]=self.model_result["provenance"]
+        self.workflow.select("model", self.model_revisions[self.model_result["id"]]); self.workflowChanged.emit()
         self.modelChanged.emit()
 
     @Slot(result=str)
     def modelReport(self):
-        return model_report(self.model_result)
+        return model_report(self.model_result) if self.workflow.current("model") and not self._any_busy() else ""
 
     @Slot(bool,result=str)
     def exportModel(self,turkish):
-        if self.modelBusy or not self.model_result:return ""
+        if self._any_busy() or not self.model_result or not self.workflow.current("model"):return ""
         path,_=QFileDialog.getSaveFileName(None,"Deneyi kaydet" if turkish else "Save experiment","experiment.zip","ZIP (*.zip)")
         if not path:return ""
         try:export_experiment(self.model_result,Path(path))
         except (ValueError,OSError) as exc:return str(exc)
         return "Deney ZIP kaydedildi." if turkish else "Experiment ZIP saved."
 
-    @Property('QVariantMap', notify=scienceChanged)
+    @Property('QVariantMap', notify=workflowChanged)
     def science(self):
-        return self.science_data
+        return self.science_data if self.workflow.current("science") else {}
 
     @Property(bool, notify=scienceChanged)
     def scienceBusy(self):
@@ -570,13 +909,30 @@ class Bridge(QObject):
     def scienceError(self):
         return self.science_error
 
+    def _science_snapshot(self):
+        if not self.explorer or not self.prep_result or not self.workflow.current("prep"):
+            raise ValueError("Current prepared dataset required")
+        roles = self.role_registry.require_model(self.data["sha256"], self.prep_result.manifest, self.prep_result.manifest.get("role_identity"))
+        protocol = self.protocol_registry.require(self.data["sha256"], roles.identity)
+        return training_snapshot(self.explorer.records, self.prep_result, protocol)
+
     @Slot(int, int)
     def analyze(self, a, b):
-        if self.explorer is None or self.running or self.science_worker or self.prep_worker or self.lab_worker or self.model_worker:
+        if self.explorer is None or self._any_busy():
             return
         self.science_data = {}
         self.science_error = ""
-        self.science_worker = ScienceThread(self.explorer, self.data, a, b, self)
+        try:
+            explorer, profile = self._science_snapshot()
+        except (ValueError, TypeError, KeyError) as exc:
+            self.science_failure(str(exc)); return
+        self.science_worker = ScienceThread(explorer, profile, a, b, self)
+        try:
+            self._workflow_start("science",dict(variable_a=a,variable_b=b,validation_id=profile["validation_id"]))
+        except (ValueError, TypeError, KeyError) as exc:
+            self.science_worker.deleteLater(); self.science_worker=None
+            self.science_failure(str(exc))
+            return
         self.science_worker.ready.connect(self.science_result)
         self.science_worker.failed.connect(self.science_failure)
         self.science_worker.finished.connect(self.science_finished)
@@ -585,26 +941,60 @@ class Bridge(QObject):
 
     @Slot(object)
     def science_result(self, data):
-        self.science_data = data
+        self.science_data = {**data,"provenance":self.provenance["science"]}
+        self._workflow_complete("science")
         self.scienceChanged.emit()
 
     @Slot(str)
     def science_failure(self, error):
+        self._workflow_fail("science")
         self.science_error = error
         self.scienceChanged.emit()
 
     @Slot()
     def science_finished(self):
+        if self.workflow.status("science") == "RUNNING": self._workflow_fail("science")
         self.science_worker.deleteLater()
         self.science_worker = None
         self.scienceChanged.emit()
 
+    @Slot(str, int, int)
+    def analyzeAdvanced(self, method, a, b):
+        if self._any_busy() or not self.explorer or not self.prep_result or not self.workflow.current("prep"):
+            return
+        try:
+            roles = self.role_registry.require_model(self.data["sha256"], self.prep_result.manifest, self.prep_result.manifest.get("role_identity"))
+            protocol = self.protocol_registry.require(self.data["sha256"], roles.identity)
+        except (ValueError, TypeError, KeyError) as exc:
+            self.science_error = str(exc); self.scienceChanged.emit(); return
+        self.science_error = ""
+        self.science_worker = LabThread(advanced_json, (self.explorer.records, self.prep_result, protocol, method, a, b), self)
+        self.science_worker.ready.connect(self.advancedReady)
+        self.science_worker.failed.connect(self.advancedFailed)
+        self.science_worker.finished.connect(self.advancedFinished)
+        self.scienceChanged.emit(); self.science_worker.start()
+
+    advancedResult = Signal(str)
+
+    @Slot(object)
+    def advancedReady(self, result):
+        self.advancedResult.emit(result)
+
+    @Slot(str)
+    def advancedFailed(self, error):
+        self.advancedResult.emit("Analysis unavailable: " + error)
+
+    @Slot()
+    def advancedFinished(self):
+        self.science_worker.deleteLater(); self.science_worker = None; self.scienceChanged.emit()
+
     @Slot(bool, result=str)
     def reportText(self, turkish):
-        return report_text(self.science_data, turkish) if self.science_data else ""
+        return report_text(self.science_data, turkish) if self.workflow.current("science") and self.science_data else ""
 
     @Slot(bool, result=bool)
     def copyScientificReport(self, turkish):
+        if self._any_busy() or not self.workflow.current("science"):return False
         text = self.reportText(turkish)
         if not text:
             return False
@@ -616,8 +1006,9 @@ class Bridge(QObject):
         if self.explorer is None:
             return "No dataset"
         try:
-            return report(self.explorer, self.data['columns'], a, b)
-        except (ValueError, ArithmeticError) as exc:
+            explorer, profile = self._science_snapshot()
+            return report(explorer, profile["columns"], a, b, scope="train_only")
+        except (ValueError, ArithmeticError, TypeError, KeyError) as exc:
             return "Analysis unavailable: " + str(exc)
 
     @Slot()
@@ -639,7 +1030,20 @@ def main():
     if not engine.rootObjects():
         return 1
     if "--startup-smoke" in sys.argv:
-        return 0 if engine.rootObjects()[0].property("visible") else 2
+        root = engine.rootObjects()[0]
+        def check_startup():
+            required = ("preprocessingPane", "modelPane", "cnnTrainingPane")
+            ok = (root.property("visible") and root.property("workflowReady")
+                  and "HF05-CANDIDATE" in root.property("title")
+                  and all(root.findChild(QObject, name) is not None for name in required)
+                  and set(bridge.workflowStatus.values()) == {"NOT_RUN"})
+            app.exit(0 if ok else 2)
+        QTimer.singleShot(1000, check_startup)
+        QTimer.singleShot(15000, lambda: app.exit(3))
+        code = app.exec()
+        del root
+        del engine
+        return code
     result = app.exec()
     if bridge.worker:
         bridge.worker.requestInterruption()
@@ -652,6 +1056,8 @@ def main():
         bridge.lab_worker.wait()
     if bridge.model_worker:
         bridge.model_worker.wait()
+    if bridge.cnn_worker:
+        bridge.cnn_worker.wait()
     del engine
     return result
 

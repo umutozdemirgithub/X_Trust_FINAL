@@ -1,0 +1,1 @@
+HF04 integration candidate: catalog filtering, configurable seed/split, role import on CNN entry, explicit sequence Arena entry, scroll reset and CNN busy guard. Python: 325 passed, 2 skipped, 4 warnings. Windows QML interaction and build pending. Role management remains one-way; tabular and sequence arenas remain distinct.

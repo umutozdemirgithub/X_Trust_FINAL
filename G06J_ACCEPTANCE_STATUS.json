@@ -1,0 +1,11 @@
+{
+  "stage": "HF06-G06J",
+  "status": "BACKEND_CONSOLIDATED",
+  "regression": "766 passed, 2 skipped, 4 warnings in 28.09s",
+  "exit_code": 0,
+  "qml_runtime": "DEFERRED_NOT_RUN",
+  "windows_physical": "DEFERRED_NOT_RUN",
+  "github_drive_sync": "NOT_RUN",
+  "next": "G07 Feature Engineering & Selection",
+  "scope": "No production source changes; existing backend tests rerun. QML acceptance remains open."
+}

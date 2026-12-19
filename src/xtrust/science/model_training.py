@@ -18,12 +18,20 @@ from xtrust.science.fitted_pipeline import digest
 from xtrust.science.model_catalog import REG, CLS, BOOSTING, configuration, build, serial_params
 REGRESSION = tuple(REG)
 CLASSIFICATION = tuple(CLS)
-MODES = ("holdout", "test", "kfold", "stratified", "group", "walk")
+MODES = ("holdout", "test", "kfold", "stratified", "group", "walk", "stratified_group", "sliding", "monte_carlo", "loo", "repeated", "nested")
 
 
 def refit_fold(records, manifest, fold):
     """A fold never receives raw outer validation/test rows or other folds' learned assets."""
-    tr, va = set(fold["train_ids"]), set(fold["validation_ids"])
+    train_ids, validation_ids = fold["train_ids"], fold["validation_ids"]
+    for membership in (train_ids, validation_ids):
+        if not membership or any(type(i) is not int or not 1 <= i <= len(records) for i in membership):
+            raise ValueError("Invalid fold record IDs")
+        if len(set(membership)) != len(membership):
+            raise ValueError("Duplicate fold record IDs")
+    tr, va = set(train_ids), set(validation_ids)
+    if tr & va:
+        raise ValueError("Overlapping fold membership")
     ids = sorted(tr | va)
     columns = manifest["source_columns"]
     index = lambda name: columns.index(name) if name is not None else -1
@@ -36,6 +44,14 @@ def refit_fold(records, manifest, fold):
                                  [j for j,i in enumerate(ids,1) if i in va]))
     for part in result.partitions:
         result.partitions[part] = [(ids[j-1], row) for j,row in result.partitions[part]]
+    if {i for i, _ in result.partitions["train"]} != tr or {i for i, _ in result.partitions["validation"]} != va or result.partitions["test"]:
+        raise ValueError("Fold preprocessing changed membership")
+    result.manifest["fold_provenance"] = {
+        "train_ids_sha256": digest(sorted(tr)),
+        "validation_ids_sha256": digest(sorted(va)),
+        "fit_scope": result.manifest["fit_scope"],
+        "test_rows_used": False,
+    }
     return result
 
 
@@ -132,7 +148,7 @@ def _charts(task, predictions, labels):
     return result
 
 
-def run_experiment(records,prepared,task,name,mode,k,seed,gap,param):
+def run_experiment(records,prepared,task,name,mode,k,seed,gap,param,protocol=None):
     import numpy as np
     import sklearn, scipy, psutil
     from sklearn.exceptions import ConvergenceWarning
@@ -141,10 +157,11 @@ def run_experiment(records,prepared,task,name,mode,k,seed,gap,param):
         raise ValueError("Unsupported task/model")
     if mode not in MODES or not 2<=k<=10 or not 0<=seed<=2147483647 or not 0<=gap<=1000:
         raise ValueError("Invalid experiment configuration")
+    if mode=="nested" and protocol is None: raise ValueError("Nested CV requires locked protocol")
     chosen=configuration(task,name,param)
     m=prepared.manifest
-    if mode=="stratified" and task!="classification":raise ValueError("Stratified folds require classification")
-    if m["split_mode"] in ("ordered","chronological") and mode not in ("holdout","test","walk"):
+    if mode in ("stratified", "stratified_group") and task!="classification":raise ValueError("Stratified folds require classification")
+    if m["split_mode"] in ("ordered","chronological") and mode not in ("holdout","test","walk","sliding"):
         raise ValueError("Chronological/ordered data requires holdout or verified walk-forward")
     if any(s["method"] in ORDERED for s in m["pipeline_spec"]):
         raise ValueError("Ordered fill is not supported by this model engine; use a stateless pipeline.")
@@ -152,18 +169,33 @@ def run_experiment(records,prepared,task,name,mode,k,seed,gap,param):
         raise ValueError("Exact target-copy feature detected; drop it and rerun preprocessing.")
     if len(records)>30000 or len(records)*len(m["source_columns"])>500000:
         raise ValueError("Model stage budget: 30,000 rows / 500,000 raw cells.")
+    from xtrust.science.leakage_audit import require_safe
+    require_safe(records, prepared, protocol)
     started=time.perf_counter();proc=psutil.Process();rss0=proc.memory_info().rss;cpu0=proc.cpu_times()
     labels=sorted({str(row[m["target_output_index"]]) for _,row in prepared.partitions["train"]}) if task=="classification" else []
     if task=="classification" and not 2<=len(labels)<=20:raise ValueError("Classification requires 2–20 training classes.")
     multi=len(labels)>2
     if multi and name=="svm":raise ValueError("Multiclass SVM score evaluation is not yet supported.")
     ts=m.get("timestamp_column")
-    plan=None if mode in ("holdout","test") else plan_validation(records,prepared,mode,k,seed,m["source_columns"].index(ts) if ts else -1,gap)
+    if protocol is not None:
+        from xtrust.domain.locked_protocol import training_plan
+        plan = training_plan(protocol, prepared, mode, k, seed, gap)
+    else:
+        plan=None if mode in ("holdout","test") else plan_validation(records,prepared,mode,k,seed,m["source_columns"].index(ts) if ts else -1,gap)
+    nested=None
+    if mode=="nested":
+        from xtrust.science.nested_training import run_nested
+        if (task,name) not in {("regression","ridge"),("classification","logistic")}:
+            raise ValueError("Nested CV currently supports Ridge and Logistic Regression")
+        key="alpha" if name=="ridge" else "C"
+        grid=[{**chosen,key:v} for v in (.1,1.,10.)]
+        nested=run_nested(records,prepared,task,name,grid,protocol,k,seed)
     folds=plan["folds"] if plan else [None]
     predictions=[];summaries=[];notes=[];params={};importance=[];
     quantile=chosen.get("quantile") if name=="quantile" else None
     with threadpool_limits(limits=1):
         for n,fold in enumerate(folds,1):
+            if nested: chosen=nested["folds"][n-1]["selected"]
             fit=refit_fold(records,m,fold) if fold else prepared
             if any(s["kind"]=="exact_target_copy" for s in fit.manifest["leakage_flags"]):
                 raise ValueError("Exact target copy detected in fold training data")
@@ -274,6 +306,7 @@ def run_experiment(records,prepared,task,name,mode,k,seed,gap,param):
             importance.append(fold_importance)
             summary={"fold":n,"train_count":len(tr),"evaluation_count":len(va),"train_ids":tr,"evaluation_ids":va,
                     "fit_scope":"fold_train_only" if fold else "outer_train_only","metrics":metrics,"features":features,
+                    "fold_provenance":fit.manifest.get("fold_provenance"),
                     "pipeline_fit_sha256":digest({"steps":[{k:v for k,v in step.items() if k not in ("changed_cells_or_rows","unseen","fallback_counts")} for step in fit.manifest["steps"]],"fit_assets":fit.fit_assets}),
                     "elapsed_ms":round((time.perf_counter()-tick)*1000,2),"fit_ms":round(fit_ms,2),"predict_ms":round(predict_ms,2),"native_importance":fold_importance}
             if name=="dnn":
@@ -345,7 +378,7 @@ def run_experiment(records,prepared,task,name,mode,k,seed,gap,param):
             "seed":seed,"parameter":param,"configured_parameters":chosen,"model_label":(REG if task=="regression" else CLS)[name][0],"model_params":params,"labels":labels,"positive_label":labels[1] if len(labels)==2 else None,
             "outer_counts":m["counts"],"outer_test_used":mode=="test","outer_validation_used":mode=="holdout",
             "identifier_column":m.get("identifier_column"),"excluded_features":m.get("excluded_features", []),"pipeline_spec":m["pipeline_spec"],"outer_configuration":{key:m[key] for key in ("source_columns","group_column","timestamp_column","split_mode","seed","requested_percent","deduplicate")},
-            "cv_k":k if plan else None,"gap":gap if mode=="walk" else 0,
+            "cv_k":k if plan else None,"gap":gap if mode in ("walk","sliding") else 0,
             "folds":summaries,"metrics":aggregate,"fold_mean":mean,"fold_sd":sd,"predictions":predictions,
             "charts":charts,"importance":importance_info,"fit_ms":round(sum(f["fit_ms"] for f in summaries),2),"predict_ms":round(sum(f["predict_ms"] for f in summaries),2),"advisor":advisor,"warnings":list(dict.fromkeys(notes)),
             "elapsed_ms":round((time.perf_counter()-started)*1000,2),
@@ -356,5 +389,12 @@ def run_experiment(records,prepared,task,name,mode,k,seed,gap,param):
                            "Pooled metrics and fold mean/SD are distinct; fold SD is descriptive, not a confidence interval.",
                            "Binary classification only; positive class is lexicographically second training label.",
                            "No hyperparameter search, persistent executable model or inference in stage C."]}
+    if nested:
+        result["nested_search"]=nested
+        result["configured_parameters"]=None
+        result["model_params"]=None
+        result["limitations"][-1]="Bounded nested grid search; no persistent executable model or inference."
+    if protocol is not None:
+        result.update(split_id=protocol.split_id, validation_id=protocol.validation_id)
     json.dumps(result,allow_nan=False)
     return result

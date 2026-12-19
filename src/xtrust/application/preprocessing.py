@@ -56,7 +56,7 @@ def validate_plan(plan, columns):
     if group==target or train+val>=100 or mode not in ("random","ordered","stratified","chronological") or type(plan.get("dedup")) is not bool:
         raise ValueError("Invalid split configuration")
     timestamp=plan.get("timestamp",-1)
-    if mode=="chronological" and (type(timestamp) is not int or timestamp not in range(n) or timestamp in (target,group)):raise ValueError("Invalid timestamp")
+    if type(timestamp) is not int or timestamp not in range(-1,n) or (timestamp>=0 and timestamp in (target,group)) or (mode=="chronological" and timestamp<0):raise ValueError("Invalid timestamp")
     steps=[]
     for step in plan["steps"]:
         if not isinstance(step,dict) or type(step.get("column")) is not int or step["column"] not in range(n) or step["column"]==target or step.get("method") not in METHODS:
@@ -79,7 +79,10 @@ def validate_plan(plan, columns):
     if type(identifier) is not int or not -1<=identifier<n or (identifier>=0 and identifier not in excluded):raise ValueError("Invalid identifier column")
     if identifier>=0:result["identifier_column"]=identifier
     if excluded:result["excluded_features"]=excluded
-    if mode=="chronological":result["timestamp"]=timestamp
+    if timestamp>=0:
+        if timestamp==identifier:raise ValueError("Timestamp and identifier must be distinct")
+        if mode!="chronological" and timestamp not in excluded and not any(s["column"]==timestamp and s["method"]=="drop" for s in steps):raise ValueError("Timestamp must not become a predictor")
+        result["timestamp"]=timestamp
     return result
 
 
@@ -114,4 +117,13 @@ def export_validation(plan,path):
 
 # Application boundary: the UI never imports scientific internals.
 from xtrust.science.fitted_pipeline import save_fitted
-from xtrust.science.validation import plan_validation
+from xtrust.science.validation import plan_validation as _plan_validation
+from xtrust.application.locked_protocol import LockedProtocol
+
+
+def plan_validation(records, prepared, mode, k, seed, timestamp=-1, gap=0, **options):
+    plan = _plan_validation(records, prepared, mode, k, seed, timestamp, gap, **options)
+    locked = LockedProtocol.from_prepared(prepared)
+    plan["split_id"] = locked.split_id
+    plan["validation_id"] = locked.with_validation(plan).validation_id
+    return plan

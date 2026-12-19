@@ -1,0 +1,1 @@
+HF09K: 897 passed, 2 skipped, 4 warnings; exit 0. Static registry test updated for shared comparison gate and route test added. No production changes. QML runtime, advisor UI, Windows acceptance and synchronization pending.

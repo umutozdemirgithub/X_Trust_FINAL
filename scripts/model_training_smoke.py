@@ -29,6 +29,11 @@ def model(classification=False):
     obj("modelPane").setProperty("tab",0)
     obj("modelTask").setProperty("currentIndex",1 if classification else 0)
     obj("modelAlgorithm").setProperty("currentIndex",0)
+    assert not obj("modelValidation").property("visible")
+    assert not obj("runModel").property("visible")
+    click("continueTraining")
+    assert obj("modelValidation").property("visible")
+    assert obj("runModel").property("visible")
     obj("modelValidation").setProperty("currentIndex",2 if classification else 1)
     obj("modelFolds").setProperty("currentIndex",2)
     click("runModel")
@@ -53,6 +58,13 @@ def check():
             with patch.object(QFileDialog,"getSaveFileName",return_value=(str(out),"ZIP")):click("exportExperiment")
             assert out.exists()
             assert bridge.modelReport()
+            assert bridge.workflowStatus["model"] == "CURRENT"
+            obj("modelSeed").setProperty("text","43")
+            assert bridge.workflowStatus["model"] == "STALE"
+            assert not obj("exportExperiment").property("enabled")
+            with patch.object(QFileDialog,"getSaveFileName",side_effect=AssertionError("stale export opened dialog")):
+                assert not bridge.exportModel(False)
+            assert not bridge.modelReport()
             bridge.load(QUrl.fromLocalFile(str(base/"MODEL_CLASSIFICATION_DEMO.csv")));state["phase"]=4
         elif n==4:
             assert not bridge.modelSummary and not bridge.modelHistory

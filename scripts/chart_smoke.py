@@ -70,6 +70,15 @@ def check():
             hist=visible_plot("bar")
             assert len(hist.property("hits").toVariant())==3
             assert hist.property("heading")=="Histogram"
+            assert bridge.workflowStatus["science"]=="CURRENT"
+            assert hist.property("exportReady")
+            run_id=hist.property("runId")
+            assert bridge._chart_current("science",run_id)
+            root.findChild(QObject,"scienceVariableA").setProperty("currentIndex",2)
+            assert bridge.workflowStatus["science"]=="STALE"
+            assert not hist.property("exportReady")
+            assert not bridge._chart_current("science",run_id)
+            assert not bridge.copyScientificReport(False)
             print("ADVANCED CHART QML SMOKE PASS")
             app.exit(0)
     except Exception as exc:

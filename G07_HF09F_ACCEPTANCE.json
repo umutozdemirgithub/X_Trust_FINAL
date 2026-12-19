@@ -1,0 +1,11 @@
+{
+  "stage": "G07 HF09F recovery candidate",
+  "regression": "892 passed, 2 skipped, 4 warnings in 29.94s; pytest summary recovered after tool timeout; process exit code not captured",
+  "pending": [
+    "QML runtime and Windows physical acceptance",
+    "Model Arena and Experiment History runtime",
+    "Scientific Graphics and Smart Advisor completion",
+    "full Boruta and all model coverage",
+    "GitHub and Drive synchronization"
+  ]
+}

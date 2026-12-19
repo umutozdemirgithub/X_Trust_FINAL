@@ -1,0 +1,7 @@
+{
+  "status": "SOURCE_CANDIDATE",
+  "backend_regression": "766 passed, 2 skipped, 4 warnings",
+  "qml_runtime": "NOT RUN: PySide6 unavailable",
+  "windows_physical": "NOT RUN",
+  "sync": "NOT RUN"
+}

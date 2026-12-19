@@ -1,0 +1,1 @@
+HF02 navigation candidate: sequence CNN entry routes from single-model selector to dedicated chronological workspace. Tabular comparison remains separate. Popup height capped, navigation scroll reset, role conflict guard, synthetic demos. QML runtime and Windows acceptance pending. Searchable selector and shared role state not implemented.

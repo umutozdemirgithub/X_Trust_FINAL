@@ -95,16 +95,19 @@ def dashboard(explorer, profile, a, b):
                 charts=charts, chartMeta=chart_meta, matrix=matrix, matrixLabels=[cols[i] for i in indices],
                 numericColumns=len(numeric), quality=quality, advice=advice,
                 rows=len(rows), duplicates=profile["duplicates"], missing=sum(profile["missing"]),
-                sha256=profile["sha256"])
+                sha256=profile["sha256"], scope=profile.get("scope", "exploratory_full_data"))
 
 
 def report_text(d, turkish=False):
     def t(en,tr): return tr if turkish else en
     lines=[t("X-Trust | Scientific report","X-Trust | Bilimsel rapor"),
-           t("Scope: full original dataset (read-only)","Kapsam: orijinal veri setinin tamamı (salt okunur)"),
+           (t("Scope: training partition only", "Kapsam: yalnızca eğitim bölümü") if d.get("scope")=="train_only" else t("Scope: full original dataset (read-only)","Kapsam: orijinal veri setinin tamamı (salt okunur)")),
            "SHA-256: "+d["sha256"], t("Selected variables: ","Seçilen değişkenler: ")+d["column"]+" / "+d["comparison"],
            t("Rows / Missing cells / Duplicate rows: ","Satır / Eksik hücre / Tekrar satır: ")+f"{d['rows']} / {d['missing']} / {d['duplicates']}",
            "",t("Descriptive statistics","Betimsel istatistikler")]
+    if d.get("provenance"):
+        run = d["provenance"]
+        lines[3:3] = ["Run ID: "+run["run_id"], "UTC: "+run["created_utc"], "Configuration SHA-256: "+run["configuration_sha256"]]
     labels = dict(total="Toplam", missing="Eksik", finite="Sonlu", distinct="Benzersiz", invalid="Geçersiz", mean="Ortalama", median="Medyan", minimum="Minimum", maximum="Maksimum", q1="Q1", q3="Q3", iqr="IQR", variance="Varyans", std="Standart sapma", iqr_outliers="IQR işaretleri", z_outliers="Z işaretleri", modes="Modlar", skewness="Çarpıklık", excess_kurtosis="Fazlalık basıklığı")
     for k,v in d["statistics"].items():
         lines.append(f"{labels.get(k,k) if turkish else k}: {v if v is not None else '—'}")

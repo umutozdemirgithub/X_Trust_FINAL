@@ -40,4 +40,8 @@ def export_holdout_report(result, path):
         raise ValueError('No multi-target validation report available')
     keys = ('task','targets','features','seed','validation_rows','training_rows','metrics','per_target','per_label','model','fit_scope','validation_mode')
     payload = {'schema':'xtrust-multitarget-report-v1', **{k:result[k] for k in keys}}
-    Path(path).write_text(json.dumps(payload, ensure_ascii=False, allow_nan=False, indent=2)+'\n', encoding='utf-8')
+    if result.get("provenance"):
+        payload["provenance"] = result["provenance"]
+    text = json.dumps(payload, ensure_ascii=False, allow_nan=False, indent=2)+'\n'
+    with Path(path).open('x', encoding='utf-8') as stream:
+        stream.write(text)

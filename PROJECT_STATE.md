@@ -1,9 +1,10 @@
 # PROJECT STATE — X-Trust FINAL
-
 - S000 v1.1 unchanged.
-- S001B-03-E01-HF02 CPU DNN accepted source: `11114cbd9a7cc50e98bcbe5aa7f2389e90ebfedb`.
-- Source tree: `37c9cf6cad4979b47b107de7ca73860e006e4ce2`.
-- Windows: 296 passed, 2 skipped; user physical acceptance 27/27 and 10/10.
-- CUDA and wheel publisher provenance remain open.
-- Multi-target grouped/temporal validation and independent XAI engines remain future work.
-- Next phase: S001B-03-E02, after final checkpoint publication on both remotes.
+- Accepted S001B-03-C checkpoint: 4a0d58ac54b9e9d808254fa89a935f4164b4915c; branch phase/s001b-03-c.
+- S001B-03-D candidate: MLP, multiclass, numeric multi-target exploratory holdout, JSON report. Windows and physical acceptance pending; no promotion.
+- Multi-target random holdout is not suitable for grouped or temporal data. PyTorch architectures remain future work.
+
+## Current development checkpoint: S001B-03-E02-HF05-CANDIDATE
+E01-HF02 physical acceptance reported PASS by the user; E02-HF03 combo checks PASS; HF04 evidence/patch chain preceded HF05.
+HF05 incorporates separate Data Roles / Model Selection / Training, workflow freshness and reporting traceability.
+HF05 is a Windows acceptance candidate, not a frozen checkpoint. Source-side checks described in E02_HF05_STATUS.md; Windows full automation and physical acceptance pending.

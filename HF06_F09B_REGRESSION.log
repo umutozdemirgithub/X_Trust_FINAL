@@ -1,0 +1,23 @@
+........................................................................ [ 14%]
+........................................................................ [ 29%]
+........................................................................ [ 43%]
+........................................................................ [ 58%]
+........................................................................ [ 72%]
+........................................................................ [ 87%]
+.......................................s........................         [100%]
+=============================== warnings summary ===============================
+tests/test_advanced_analysis.py::test_dispatch
+tests/test_analysis_charts.py::test_real_dispatch
+tests/test_distribution_diagnostics.py::test_normal
+  /tmp/f09/src/xtrust/science/distribution.py:15: FutureWarning: As of SciPy 1.17, users must choose a p-value calculation method by providing the `method` parameter. `method='interpolate'` interpolates the p-value from pre-calculated tables; `method` may also be an instance of `MonteCarloMethod` to approximate the p-value via Monte Carlo simulation. When `method` is specified, the result object will include a `pvalue` attribute and not attributes `critical_value`, `significance_level`, or `fit_result`. Beginning in 1.19.0, these other attributes will no longer be available, and a p-value will always be computed according to one of the available `method` options.
+    a = stats.anderson(x, dist='norm')
+
+tests/test_multioutput_catalog.py::test_catalog[multilabel-mlp]
+tests/test_multioutput_catalog.py::test_catalog[multilabel-mlp]
+tests/test_multioutput_catalog.py::test_catalog[multioutput_regression-mlp]
+tests/test_multioutput_catalog.py::test_catalog[multioutput_regression-mlp]
+  /opt/pyvenv/lib/python3.13/site-packages/sklearn/neural_network/_multilayer_perceptron.py:785: ConvergenceWarning: Stochastic Optimizer: Maximum iterations (20) reached and the optimization hasn't converged yet.
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+495 passed, 2 skipped, 7 warnings in 19.64s

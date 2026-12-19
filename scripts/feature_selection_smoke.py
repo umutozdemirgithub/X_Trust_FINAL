@@ -32,7 +32,7 @@ def check():
         n=state["phase"]
         if n==0:
             assert bridge.profile["rows"]==160
-            root.setProperty("prepPage",True)
+            root.setProperty("rolesPage",True)
             obj("prepTarget").setProperty("currentIndex",4)
             obj("prepIdentifier").setProperty("currentIndex",1)
             assert QMetaObject.invokeMethod(obj("prepIdentifier"),"activated", __import__('PySide6.QtCore',fromlist=['Q_ARG']).Q_ARG(int,1))
@@ -52,6 +52,7 @@ def check():
             state["phase"]=4
         elif n==4:
             assert not obj("featureChoice2").property("checked")
+            root.setProperty("rolesPage",False);root.setProperty("prepPage",True)
             click("runPreprocessing");state["phase"]=5
         elif n==5:
             m=bridge.prepSummary

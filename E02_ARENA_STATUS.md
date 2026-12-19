@@ -1,0 +1,1 @@
+E02 matched-window benchmark engine: CNN, DNN, Ridge/LogisticRegression, Random Forest. Fixed baseline settings; no hyperparameter search. 19 targeted tests passed. QML integration, full regression and Windows acceptance pending.

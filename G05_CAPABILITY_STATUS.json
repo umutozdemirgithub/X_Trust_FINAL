@@ -1,0 +1,18 @@
+{
+  "stage": "HF06-G05K",
+  "backend_regression": "PASS",
+  "new_transform_locked_ridge_cv": "PASS",
+  "registry_approval": "PASS",
+  "fitted_disk_replay": "PASS",
+  "target_tamper_rejection": "PASS",
+  "pending": [
+    "QML runtime and custom parameter UI",
+    "multivariate detector fitted pipeline and UI integration",
+    "comprehensive fitted scientific provenance",
+    "graphics and advisor UI",
+    "Windows Python 3.11.9 physical acceptance",
+    "GitHub and Drive synchronization"
+  ],
+  "final_acceptance": "PENDING",
+  "raw_numeric_fold_novelty_gateway": "PASS"
+}

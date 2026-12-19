@@ -1,0 +1,13 @@
+{
+  "backend_regression": "PASS",
+  "mice_scope": "numeric OLS; empty or supported scaling pipeline",
+  "pending": [
+    "MICE model selection UI",
+    "additional estimators and transforms",
+    "QML runtime",
+    "Windows Python 3.11.9 acceptance",
+    "global mode integration",
+    "GitHub/Drive sync"
+  ],
+  "role_advisor": "shared training-only policy; legacy raw diagnostic retained; duplicate QML removed"
+}

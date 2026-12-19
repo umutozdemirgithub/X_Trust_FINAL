@@ -1,0 +1,54 @@
+........................................................................ [ 13%]
+........................................................................ [ 27%]
+.....F.................................................................. [ 41%]
+........................................................................ [ 54%]
+........................................................................ [ 68%]
+........................................................................ [ 82%]
+.....................................................................s.. [ 95%]
+......................                                                   [100%]
+=================================== FAILURES ===================================
+_________________________ test_constant_fitted_replay __________________________
+
+    def test_constant_fitted_replay():
+        from xtrust.science.fitted_pipeline import from_prepared,transform
+        rows=[(str(i),v,str(i)) for i,v in enumerate(['','a','b','','c','','d',''],1)]
+        from xtrust.science.preprocessing import prepare
+        d=prepare(rows,["id","x","y"],"0"*64,2,-1,"ordered",50,25,42,False,[{'column':1,'method':'constant','value':'unknown'}])
+>       envelope=from_prepared(d)
+                 ^^^^^^^^^^^^^^^^
+
+tests/test_constant_imputation.py:24: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+src/xtrust/science/fitted_pipeline.py:54: in from_prepared
+    validate(payload)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+p = {'excluded_columns': [], 'input_columns': ['id', 'x', 'y'], 'output_columns': ['id', 'x', 'y'], 'schema': 'xtrust-fitted-pipeline-v1', ...}
+
+    def validate(p):
+        if not isinstance(p,dict) or p.get("schema")!=SCHEMA:raise ValueError("Unsupported fitted pipeline")
+        cols=_strings(p.get("input_columns"), 1024);out=_strings(p.get("output_columns"));target=p.get("target")
+        if target not in cols or len(cols)<2 or not isinstance(p.get("steps"),list) or len(p["steps"])>40:raise ValueError("Invalid fitted pipeline shape")
+        if type(p.get("training_rows")) is not int or p["training_rows"]<1:raise ValueError("Invalid training row count")
+        if not isinstance(p.get("source_sha256"),str) or len(p["source_sha256"])!=64 or any(c not in "0123456789abcdef" for c in p["source_sha256"]):raise ValueError("Invalid source SHA-256")
+        excluded=_strings(p.get("excluded_columns", []), 1024)
+        if any(c not in cols or c==target for c in excluded):raise ValueError("Invalid excluded columns")
+        current=[c for c in cols if c not in excluded];terminal=set(excluded)
+        for s in p["steps"]:
+>           if not isinstance(s,dict) or s.get("method") not in METHODS or s.get("column") not in cols or s["column"]==target or s["column"] in terminal:raise ValueError("Invalid fitted step")
+                                                                                                                                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E           ValueError: Invalid fitted step
+
+src/xtrust/science/fitted_pipeline.py:68: ValueError
+=============================== warnings summary ===============================
+tests/test_multioutput_catalog.py::test_catalog[multilabel-mlp]
+tests/test_multioutput_catalog.py::test_catalog[multilabel-mlp]
+tests/test_multioutput_catalog.py::test_catalog[multioutput_regression-mlp]
+tests/test_multioutput_catalog.py::test_catalog[multioutput_regression-mlp]
+  /opt/pyvenv/lib/python3.13/site-packages/sklearn/neural_network/_multilayer_perceptron.py:785: ConvergenceWarning: Stochastic Optimizer: Maximum iterations (20) reached and the optimization hasn't converged yet.
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+FAILED tests/test_constant_imputation.py::test_constant_fitted_replay - ValueError: Invalid fitted step
+1 failed, 524 passed, 2 skipped, 4 warnings in 22.63s

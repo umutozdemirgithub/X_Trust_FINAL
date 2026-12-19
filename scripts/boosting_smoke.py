@@ -42,6 +42,11 @@ def model(classification=False, family="xgb"):
     obj("modelAlgorithm").setProperty("currentIndex",index)
     field=obj("param_n_estimators");assert field
     field.setProperty("text","12");assert QMetaObject.invokeMethod(field,"textEdited")
+    assert not obj("modelValidation").property("visible")
+    assert not obj("runModel").property("visible")
+    click("continueTraining")
+    assert obj("modelValidation").property("visible")
+    assert obj("runModel").property("visible")
     obj("modelValidation").setProperty("currentIndex",2 if classification else 1)
     obj("modelFolds").setProperty("currentIndex",2)
     click("runModel")

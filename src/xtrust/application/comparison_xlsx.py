@@ -18,7 +18,7 @@ def write_xlsx(path, sheets):
     SubElement(root,'Relationship',Id='rId1',Type=REL+'/officeDocument',Target='xl/workbook.xml')
     book=Element('workbook',{'xmlns':NS,'xmlns:r':REL}); names=SubElement(book,'sheets')
     rels=Element('Relationships',xmlns=PKG)
-    with ZipFile(path,'w',ZIP_DEFLATED) as z:
+    with ZipFile(path,'x',ZIP_DEFLATED) as z:
         for i,(name,rows) in enumerate(sheets.items(),1):
             target=f'worksheets/sheet{i}.xml'
             SubElement(names,'sheet',{'name':name,'sheetId':str(i),'r:id':f'rId{i}'})

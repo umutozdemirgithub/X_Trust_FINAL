@@ -1,0 +1,14 @@
+{
+  "status": "PARTIAL_SOURCE_CANDIDATE",
+  "regression": "862 passed, 2 skipped, 6 warnings",
+  "exit": 0,
+  "open": [
+    "central Pipeline Registry and model training integration",
+    "fitted JSON replay",
+    "QML and Windows runtime",
+    "full Boruta statistical tests",
+    "group membership verification and inner group/time validation",
+    "full scientific graphics and advisor UI",
+    "GitHub and Drive sync"
+  ]
+}

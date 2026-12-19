@@ -43,8 +43,11 @@ def related_groups(rows,features,group):
     for i in range(len(rows)):out.setdefault(find(i),[]).append(i)
     return list(out.values())
 
-def plan_validation(records,prepared,mode,k,seed,timestamp=-1,gap=0):
+def plan_validation(records,prepared,mode,k,seed,timestamp=-1,gap=0, *, repeats=3, window=None):
     """Only original outer train row IDs; fold-specific preprocessing must later be refitted."""
+    if mode in ("stratified_group", "sliding", "nested", "monte_carlo", "loo", "repeated"):
+        from xtrust.science.advanced_validation import advanced_plan
+        return advanced_plan(records, prepared, mode, k, seed, timestamp, gap, repeats, window)
     if mode not in ("kfold","stratified","group","walk") or not 2<=k<=10 or not 0<=gap<=1000 or not 0<=seed<=2147483647:raise ValueError("Invalid CV configuration")
     m=prepared.manifest;cols=m["source_columns"];target=cols.index(m["target"])
     group=cols.index(m["group_column"]) if m["group_column"] is not None else -1

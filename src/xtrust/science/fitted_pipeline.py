@@ -6,10 +6,21 @@ from pathlib import Path
 from xtrust.science.statistics import number
 from xtrust.science.advanced_preprocessing import power, ORDERED, apply_knn
 
+from xtrust.science.iterative_imputation import apply_iterative, transform_iterative
+
 SCHEMA="xtrust-fitted-pipeline-v1"
 MAX_BYTES=16*1024*1024
 MAX_CELLS=2_000_000
-METHODS={"mean","median","mode","standard","minmax","robust","clip_iqr","clip_z","log1p","ordinal","onehot","drop","boxcox","yeojohnson","knn"}
+from xtrust.science.power_transformation import PowerTransform
+
+from xtrust.science.quantile_transformation import QuantileTransform
+
+from xtrust.science.frequency_encoding import FrequencyEncoder
+
+from xtrust.science.target_encoding import TargetEncoder
+from xtrust.science.category_guard import CategoryGuard
+
+METHODS={"target_encoding","frequency","count","quantile_uniform","quantile_gaussian","advanced_boxcox","advanced_yeojohnson","advanced_standard","advanced_minmax","maxabs","winsorize","clip_mad","clip_zscore","robust_mad","robust_iqr","mean","median","mode","constant","missing_indicator","standard","minmax","robust","clip_iqr","clip_z","log1p","ordinal","onehot","drop","boxcox","yeojohnson","knn","iterative"}
 
 
 def canonical(value):
@@ -45,7 +56,18 @@ def from_prepared(prepared):
         method=spec["method"]; item={"column":m["source_columns"][spec["column"]],"method":method}
         for key in ("fill","center","scale","lower","upper","lambda_value","categories","output_columns"):
             if key in learned:item[key]=learned[key]
-        if method=="knn":
+        if method in ("advanced_standard","advanced_minmax","maxabs"):
+            item.update({k:learned[k] for k in ("offset","n_finite","feature_range")})
+        if method in ("advanced_boxcox","advanced_yeojohnson"):
+            item.update({k:learned[k] for k in ("n_finite","optimized")})
+        if method in ("quantile_uniform","quantile_gaussian"):
+            item.update({k:learned[k] for k in ("knots","probabilities","n_finite")})
+        if "category_guard" in learned:item["category_guard"]=learned["category_guard"]
+        if method=="target_encoding":
+            item.update({k:learned[k] for k in ("prior","mapping","smoothing","task","training_transform","inner_folds")})
+        if method in ("frequency","count"):
+            item.update({k:learned[k] for k in ("counts","total","min_count")})
+        if method in ("knn","iterative"):
             item.update(prepared.fit_assets[i])
         steps.append(item)
     payload={"schema":SCHEMA,"input_columns":m["source_columns"],"output_columns":m["output_columns"],"target":m["target"],
@@ -68,15 +90,53 @@ def validate(p):
         if not isinstance(s,dict) or s.get("method") not in METHODS or s.get("column") not in cols or s["column"]==target or s["column"] in terminal:raise ValueError("Invalid fitted step")
         name=s["column"];method=s["method"];pos=current.index(name)
         if method in ("mean","median"): _finite(s.get("fill"))
-        elif method=="mode":
+        elif method in ("mode","constant"):
             if not isinstance(s.get("fill"),str) or not s["fill"].strip() or len(s["fill"])>256:raise ValueError("Invalid mode")
-        elif method in ("standard","minmax","robust"):
+        elif method in ("advanced_standard","advanced_minmax","maxabs"):
+            _finite(s.get("center")); offset=_finite(s.get("offset"))
+            if _finite(s.get("scale"))<=0 or type(s.get("n_finite")) is not int or not 2<=s["n_finite"]<=p["training_rows"]:raise ValueError("Invalid affine parameters")
+            bounds=s.get("feature_range")
+            if method=="advanced_minmax":
+                if not isinstance(bounds,list) or len(bounds)!=2 or _finite(bounds[0])!=offset or _finite(bounds[1])<=offset:raise ValueError("Invalid feature range")
+            elif bounds is not None or offset!=0 or (method=="maxabs" and s["center"]!=0):raise ValueError("Invalid affine parameters")
+        elif method in ("standard","minmax","robust","robust_mad","robust_iqr"):
             _finite(s.get("center"))
             if _finite(s.get("scale"))<=0:raise ValueError("Invalid scale")
-        elif method in ("clip_iqr","clip_z"):
+        elif method in ("clip_iqr","clip_z","winsorize","clip_mad","clip_zscore"):
             if _finite(s.get("lower"))>_finite(s.get("upper")):raise ValueError("Invalid clip bounds")
+        elif method in ("quantile_uniform","quantile_gaussian"):
+            k=s.get("knots"); q=s.get("probabilities"); n=s.get("n_finite")
+            if type(n) is not int or not 3<=n<=p["training_rows"] or not isinstance(k,list) or not isinstance(q,list) or not 2<=len(k)==len(q)<=min(n,100000):raise ValueError("Invalid quantile shape")
+            k=list(map(_finite,k));q=list(map(_finite,q))
+            if not 0<q[0]<q[-1]<1 or any(a>=b for a,b in zip(k,k[1:])) or any(a>=b for a,b in zip(q,q[1:])):raise ValueError("Invalid quantile order")
+        elif method in ("advanced_boxcox","advanced_yeojohnson"):
+            _finite(s.get("lambda_value"))
+            if type(s.get("optimized")) is not bool or type(s.get("n_finite")) is not int or not 3<=s["n_finite"]<=p["training_rows"]:raise ValueError("Invalid power provenance")
         elif method in ("boxcox","yeojohnson"):
             if not -2<=_finite(s.get("lambda_value"))<=2:raise ValueError("Invalid power lambda")
+        elif method=="target_encoding":
+            prior=_finite(s.get("prior")); smoothing=_finite(s.get("smoothing")); mapping=s.get("mapping")
+            if smoothing<0 or s.get("task") not in ("regression","binary") or s.get("training_transform")!="out_of_fold" or type(s.get("inner_folds")) is not int or not 2<=s["inner_folds"]<=5 or not isinstance(mapping,list) or not 1<=len(mapping)<=4096:raise ValueError("Invalid target encoding parameters")
+            keys=set()
+            for pair in mapping:
+                if not isinstance(pair,list) or len(pair)!=2:raise ValueError("Invalid target mapping")
+                k,v=pair
+                if (k is not None and (not isinstance(k,str) or not k.strip() or len(k)>256)) or k in keys:raise ValueError("Invalid target category")
+                keys.add(k);_finite(v)
+                if s["task"]=="binary" and not 0<=v<=1:raise ValueError("Invalid binary encoding")
+            if s["task"]=="binary" and not 0<=prior<=1:raise ValueError("Invalid binary prior")
+            terminal.add(name)
+        elif method in ("frequency","count"):
+            counts=s.get("counts"); total=s.get("total"); minimum=s.get("min_count")
+            if type(total) is not int or total!=p["training_rows"] or type(minimum) is not int or minimum<1 or not isinstance(counts,list) or not 1<=len(counts)<=4096:raise ValueError("Invalid frequency parameters")
+            keys=set(); count=0
+            for pair in counts:
+                if not isinstance(pair,list) or len(pair)!=2:raise ValueError("Invalid frequency pair")
+                k,n=pair
+                if (k is not None and (not isinstance(k,str) or not k.strip() or len(k)>256)) or k in keys or type(n) is not int or n<1:raise ValueError("Invalid frequency category")
+                keys.add(k);count+=n
+            if count!=total:raise ValueError("Invalid frequency total")
+            terminal.add(name)
         elif method in ("onehot","ordinal"):
             cats=_strings(s.get("categories"),32)
             if not cats or any(len(c)>256 for c in cats):raise ValueError("Invalid categories")
@@ -86,8 +146,23 @@ def validate(p):
                 expected=[f"{name}__cat_{i+1}" for i in range(len(cats))]+[f"{name}__missing",f"{name}__unknown"]
                 if names!=expected or set(names)&(set(current)-{name}):raise ValueError("Invalid one-hot schema")
                 current[pos:pos+1]=names
+        elif method=="missing_indicator":
+            expected=name+"__missing_indicator"
+            if s.get("output_columns")!=[expected] or expected in cols or expected in current:raise ValueError("Invalid missing indicator schema")
+            current.append(expected)
         elif method=="drop":
             terminal.add(name);current.pop(pos)
+        elif method=="iterative":
+            pred=_strings(s.get("predictors"),31)
+            protected={target,name,p.get("training_provenance",{}).get("group_column"),p.get("training_provenance",{}).get("timestamp_column")}
+            if not pred or any(x not in cols or x not in current or x in terminal or x in protected for x in pred) or name in protected-{name}:
+                raise ValueError("Invalid iterative predictors")
+            if name in (p.get("training_provenance",{}).get("group_column"),p.get("training_provenance",{}).get("timestamp_column")):
+                raise ValueError("Protected iterative column")
+            try:
+                transform_iterative([[0.0]*(len(pred)+1)],s["model"])
+            except (KeyError,TypeError,ValueError,OverflowError) as exc:
+                raise ValueError("Invalid fitted iterative model") from exc
         elif method=="knn":
             pred=_strings(s.get("predictors"),4)
             if not pred or any(x not in cols or x not in current or x in terminal or x in (target,name) for x in pred):raise ValueError("Invalid KNN predictors")
@@ -144,11 +219,28 @@ def transform(envelope, columns, records):
         for row in rows:row.pop(pos)
     for s in p["steps"]:
         pos=current.index(s["column"]);method=s["method"]
+        if method=="missing_indicator":
+            if len(rows)*(len(current)+1)>MAX_CELLS:raise ValueError("Output cell budget exceeded")
+            for row in rows:row.append(str(int(not row[pos].strip())))
+            current.extend(s["output_columns"]);continue
         if method=="drop":
             for row in rows:row.pop(pos)
             current.pop(pos);continue
+        if method=="iterative":
+            apply_iterative(rows,[pos]+[current.index(c) for c in s["predictors"]],s["model"],fmt);continue
         if method=="knn":
             apply_knn({"new":list(enumerate(rows,1))},pos,[current.index(c) for c in s["predictors"]],s,fmt);continue
+        if "category_guard" in s:
+            g=s["category_guard"]
+            CategoryGuard(tuple(g["columns"]),tuple(tuple(tuple(pair) for pair in c) for c in g["counts"]),g["min_count"],g["policy"]).audit({"feature":row[pos]} for row in rows)
+        if method=="target_encoding":
+            encoder=TargetEncoder(s["prior"],tuple(tuple(pair) for pair in s["mapping"]),s["smoothing"],s["task"])
+            for row,value in zip(rows,encoder.transform(row[pos] for row in rows)):row[pos]=fmt(value)
+            continue
+        if method in ("frequency","count"):
+            encoder=FrequencyEncoder(method,tuple(tuple(pair) for pair in s["counts"]),s["total"],s["min_count"])
+            for row,(value,status) in zip(rows,encoder.transform(row[pos] for row in rows)):row[pos]=fmt(value)
+            continue
         if method in ("onehot","ordinal"):
             cats=s["categories"];lookup={v:i for i,v in enumerate(cats)}
             if method=="onehot":
@@ -161,11 +253,14 @@ def transform(envelope, columns, records):
             continue
         for row in rows:
             v=row[pos];x=number(v)
-            if method=="mode":v=s["fill"] if not v.strip() else v
+            if method in ("mode","constant"):v=s["fill"] if not v.strip() else v
             elif method in ("mean","median"):v=fmt(s["fill"]) if x is None else v
             elif x is None:v=""
-            elif method in ("standard","minmax","robust"):v=fmt((x-s["center"])/s["scale"])
-            elif method in ("clip_iqr","clip_z"):v=fmt(min(s["upper"],max(s["lower"],x)))
+            elif method in ("advanced_standard","advanced_minmax","maxabs"):v=fmt((x-s["center"])/s["scale"]+s["offset"])
+            elif method in ("standard","minmax","robust","robust_mad","robust_iqr"):v=fmt((x-s["center"])/s["scale"])
+            elif method in ("clip_iqr","clip_z","winsorize","clip_mad","clip_zscore"):v=fmt(min(s["upper"],max(s["lower"],x)))
+            elif method in ("quantile_uniform","quantile_gaussian"):v=fmt(QuantileTransform(method.removeprefix("quantile_"),s["knots"],s["probabilities"],s["n_finite"]).transform([x])[0])
+            elif method in ("advanced_boxcox","advanced_yeojohnson"):v=fmt(PowerTransform(method.removeprefix("advanced_"),s["lambda_value"],s["n_finite"],s["optimized"]).transform([x])[0])
             elif method in ("boxcox","yeojohnson"):v=fmt(power(x,s["lambda_value"],method))
             elif method=="log1p":
                 if x<=-1:raise ValueError("log1p requires x > -1")

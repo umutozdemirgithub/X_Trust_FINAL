@@ -1,0 +1,1 @@
+E02 network draft; CPU only, not accepted or frozen. Dynamic Conv1D network (1–6 layers), pooling, regularization, optimizer, scheduler and best weights. Targeted CNN+DNN: 11 passed; architecture PASS. UI, outer validation, Model Arena and Windows pending.

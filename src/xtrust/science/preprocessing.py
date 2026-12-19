@@ -10,8 +10,25 @@ from xtrust.science.statistics import number
 from xtrust.science.validation import timestamp_values
 from xtrust.science.advanced_preprocessing import ADVANCED, ORDERED, fit_power, power, fit_knn, apply_knn, ordered_fill
 
+from xtrust.science.iterative_imputation import fit_iterative, numeric_rows, apply_iterative
+
 PARTS = ("train", "validation", "test")
-METHODS = {"mean", "median", "mode", "standard", "minmax", "robust", "clip_iqr",
+from xtrust.science.outlier_clipping import fit_clipping
+from xtrust.science.robust_scaling import fit_robust_scale
+
+from xtrust.science.affine_scaling import fit_affine_scale
+
+from xtrust.science.power_transformation import fit_power_transform
+
+from xtrust.science.quantile_transformation import fit_quantile_transform
+
+from xtrust.science.frequency_encoding import fit_frequency
+from xtrust.science.categorical_encoding import fit_categorical
+
+from xtrust.science.target_encoding import cross_fit_target
+from xtrust.science.category_guard import fit_category_guard
+
+METHODS = {"target_encoding","frequency", "count", "quantile_uniform", "quantile_gaussian", "advanced_boxcox", "advanced_yeojohnson", "advanced_standard", "advanced_minmax", "maxabs", "winsorize", "clip_mad", "clip_zscore", "robust_mad", "robust_iqr", "mean", "median", "mode", "constant", "missing_indicator", "iterative", "standard", "minmax", "robust", "clip_iqr",
            "clip_z", "log1p", "ordinal", "onehot", "drop"} | ADVANCED
 MAX_CELLS = 2_000_000
 MAX_COLUMNS = 256
@@ -149,12 +166,35 @@ def prepare(records, columns, fingerprint, target, group, mode, train_pct, val_p
             raise ValueError("Invalid step: target protected; no operation after drop or encoding")
         if method=="drop":
             dropped.add(j);terminal.add(j)
-        if method in ("onehot","ordinal"):
+        if method in ("onehot","ordinal","frequency","count","target_encoding"):
             terminal.add(j)
         if method in ORDERED and mode not in ("ordered","chronological"):
             raise ValueError("Ordered fill requires ordered split and chronological input")
         if j==timestamp and method!="drop":raise ValueError("Timestamp may only be dropped")
         spec={"column":j,"method":method}
+        if method in ("onehot","ordinal","frequency","count","target_encoding") and j in (group,timestamp):raise ValueError("Protected role")
+        if method in ("onehot","ordinal","frequency","count","target_encoding"):
+            policy=step.get("unknown_policy","fallback")
+            if policy not in ("fallback","reject"):raise ValueError("Invalid unknown policy")
+            spec["unknown_policy"]=policy
+        if method=="ordinal" and "order" in step:
+            if not isinstance(step["order"],list):raise ValueError("Invalid ordinal order")
+            spec["order"]=step["order"].copy()
+        if method in ("frequency","count"):
+            spec["min_count"]=step.get("min_count",1)
+        if method=="target_encoding":
+            if group>=0 or mode not in ("random","stratified"):
+                raise ValueError("Target encoding requires IID split without groups")
+            spec.update(smoothing=float(step.get("smoothing",10)),task=step.get("task","regression"))
+        if method=="constant":
+            value=step.get("value")
+            if not isinstance(value,str) or not value.strip() or len(value)>256:raise ValueError("Invalid constant fill")
+            spec["value"]=value
+        if method=="iterative":
+            predictors=step.get("predictors",[])
+            if not isinstance(predictors,list) or not 1<=len(predictors)<=31 or any(type(v) is not int or v not in range(ncol) or v in (j,target,group,timestamp) or v in terminal for v in predictors) or len(set(predictors))!=len(predictors):
+                raise ValueError("Invalid iterative predictors")
+            spec["predictors"]=predictors.copy()
         if method=="knn":
             predictors=[int(v) for v in step.get("predictors",[step.get("predictor",-1)])];k=int(step.get("k",5))
             if not 1<=len(predictors)<=4 or len(set(predictors))!=len(predictors) or any(v in (j,target,group,timestamp) or v not in range(ncol) or v in terminal for v in predictors) or not 1<=k<=15:
@@ -165,6 +205,20 @@ def prepare(records, columns, fingerprint, target, group, mode, train_pct, val_p
             raise ValueError("Ordered fill needs the original group column")
         if group>=0 and j==group and method!="drop":
             raise ValueError("Group column may only be dropped, never transformed")
+        if method in ("winsorize","clip_mad","clip_zscore","robust_mad","robust_iqr"):
+            if j in (group,timestamp):raise ValueError("Protected role")
+            keys={"winsorize":("lower_quantile","upper_quantile"),"clip_mad":("threshold",),"clip_zscore":("threshold",),"robust_iqr":("quantile_range",),"robust_mad":()}[method]
+            for key in keys:
+                if key in step:spec[key]=step[key]
+        if method in ("advanced_standard","advanced_minmax","maxabs"):
+            if j in (group,timestamp):raise ValueError("Protected role")
+            if "feature_range" in step:
+                if method != "advanced_minmax":raise ValueError("Feature range requires advanced_minmax")
+                spec["feature_range"]=list(step["feature_range"])
+        if method in ("advanced_boxcox","advanced_yeojohnson"):
+            if j in (group,timestamp):raise ValueError("Protected role")
+            if "lambda_value" in step:spec["lambda_value"]=step["lambda_value"]
+        if method in ("quantile_uniform","quantile_gaussian") and j in (group,timestamp):raise ValueError("Protected role")
         normalized.append(spec)
     feature_indices=[j for j in range(ncol) if j not in (target,timestamp) and j not in dropped]
     if not feature_indices:
@@ -199,6 +253,7 @@ def prepare(records, columns, fingerprint, target, group, mode, train_pct, val_p
                "validation":[(i,r) for i,r in eligible if i in va],"test":[]}
         group_count=len(groups);desired=[len(tr),len(va),0]
     train_original=[row.copy() for _,row in parts["train"]]
+    train_original_ids=[(i,row.copy()) for i,row in parts["train"]]
     before_missing={k:sum(not v.strip() for _,row in rows for i,v in enumerate(row) if i!=target) for k,rows in parts.items()}
     # Original column index -> current column positions. Encoded columns are terminal.
     index_map={i:[i] for i in range(ncol)}
@@ -221,7 +276,19 @@ def prepare(records, columns, fingerprint, target, group, mode, train_pct, val_p
         train=[row[pos] for _,row in parts["train"]]
         fit={"column":columns[j],"method":method,"fit_scope":"train" if method not in ("drop","log1p") else "fixed"}
         changed={key:0 for key in PARTS}
-        if method=="knn":
+        if method in ("onehot","ordinal","frequency","count","target_encoding"):
+            guard=fit_category_guard(({"feature":v} for v in train),["feature"],policy=step["unknown_policy"])
+            fit["category_guard"]=guard.provenance()
+            fit["category_audit"]={key:{k:v for k,v in guard.audit({"feature":row[pos]} for _,row in rows)["feature"].items() if k.endswith("rate") or k=="total_variation"} for key,rows in parts.items() if rows}
+        if method=="iterative":
+            selected=[j]+step["predictors"]
+            indices=[index_map[v][0] for v in selected]
+            model=fit_iterative(numeric_rows([r for _,r in parts["train"]],indices))
+            fit_assets[len(learned)]={"model":model,"predictors":[columns[v] for v in selected[1:]]}
+            for key,rows in parts.items():
+                changed[key]=apply_iterative([r for _,r in rows],indices,model,_number_text)
+            fit.update(predictors=[columns[v] for v in selected[1:]],iterations=model["iterations"],converged=model["converged"])
+        elif method=="knn":
             predictors=step.get("predictors",[step["predictor"]])
             if any(v in dropped or len(index_map[v])!=1 for v in predictors):
                 raise ValueError("KNN predictors must remain single retained features")
@@ -234,14 +301,45 @@ def prepare(records, columns, fingerprint, target, group, mode, train_pct, val_p
             group_pos=index_map[group][0] if group>=0 and index_map[group] else None
             changed=ordered_fill(parts,pos,group_pos,method,_number_text)
             fit.update(fit_scope="partition_local",future_values=(method!="ffill"),time_basis="row_order",cross_partition=False)
+        elif method=="missing_indicator":
+            name=columns[j]+"__missing_indicator"
+            if name in columns or name in out_columns:raise ValueError("Missing indicator name collision")
+            if len(out_columns)+1>MAX_COLUMNS or len(eligible)*(len(out_columns)+1)>MAX_CELLS:raise ValueError("Missing indicator output budget exceeded")
+            for key,rows in parts.items():
+                for _,row in rows:row.append(str(int(not row[pos].strip())));changed[key]+=1
+            out_columns.append(name)
+            fit.update(output_columns=[name],fit_scope="fixed")
         elif method=="drop":
             for key,rows in parts.items():
                 for _,row in rows: row.pop(pos);changed[key]+=1
             out_columns.pop(pos);shift(j,-1);index_map[j]=[]
+        elif method=="target_encoding":
+            from sklearn.model_selection import KFold
+            n=len(train)
+            if n<4:raise ValueError("Target encoding requires at least four training rows")
+            folds=[(a.tolist(),b.tolist()) for a,b in KFold(n_splits=min(5,n),shuffle=True,random_state=seed).split(train)]
+            y=[row[index_map[target][0]] for _,row in parts["train"]]
+            oof,encoder=cross_fit_target(train,y,folds,smoothing=step["smoothing"],task=step["task"])
+            fit.update(encoder.provenance(),training_transform="out_of_fold",inner_folds=len(folds))
+            fit["fit_scope"]="train"
+            for key,rows in parts.items():
+                values=oof if key=="train" else encoder.transform(row[pos] for _,row in rows)
+                for (_,row),value in zip(rows,values):row[pos]=_number_text(value);changed[key]+=1
+        elif method in ("frequency","count"):
+            encoder=fit_frequency(train,method,min_count=step["min_count"])
+            fit.update(encoder.provenance())
+            fit["fit_scope"]="train"
+            for key,rows in parts.items():
+                for (_,row),(value,status) in zip(rows,encoder.transform(row[pos] for _,row in rows)):
+                    row[pos]=_number_text(value);changed[key]+=1
         elif method in ("onehot","ordinal"):
-            categories=sorted(set(v for v in train if v.strip()))
-            if not categories or len(categories)>32 or any(len(v)>256 for v in categories):
-                raise ValueError(f"{columns[j]}: encoding requires 1–32 training categories, each at most 256 characters")
+            order=step.get("order")
+            if order is not None:
+                observed={v for v in train if v.strip()}
+                if len(set(order))!=len(order) or not observed.issubset(order):raise ValueError("Invalid ordinal order")
+                order=[v for v in order if v in observed]
+            encoder=fit_categorical(train,method,order=order)
+            categories=list(encoder.categories)
             lookup={v:i for i,v in enumerate(categories)}
             fit["categories"]=categories
             fit["unknown_policy"]="separate indicator" if method=="onehot" else "-1 unseen; -2 missing"
@@ -272,7 +370,10 @@ def prepare(records, columns, fingerprint, target, group, mode, train_pct, val_p
                         row[pos:pos+1]=encoded;changed[key]+=1
                 out_columns[pos:pos+1]=names;shift(j,extra-1);index_map[j]=list(range(pos,pos+extra))
         else:
-            if method=="mode":
+            if method=="constant":
+                fit["fill"]=step["value"]
+                transform=lambda v:step["value"] if not v.strip() else v
+            elif method=="mode":
                 observed=[v for v in train if v.strip()]
                 if not observed:raise ValueError(f"{columns[j]}: no observed train values for mode")
                 counts=Counter(observed);fill=min(counts,key=lambda v:(-counts[v],v))
@@ -287,6 +388,18 @@ def prepare(records, columns, fingerprint, target, group, mode, train_pct, val_p
                     fill=st.mean(xs) if method=="mean" else st.median(xs)
                     fit["fill"]=fill
                     transform=lambda v:_number_text(fill) if number(v) is None else v
+                elif method in ("winsorize","clip_mad","clip_zscore"):
+                    rule=fit_clipping(xs,method,**{k:step[k] for k in ("lower_quantile","upper_quantile","threshold") if k in step})
+                    fit.update(lower=rule.lower,upper=rule.upper,n_finite=rule.n_finite,parameters=list(rule.parameters))
+                    transform=lambda v: "" if number(v) is None else _number_text(min(rule.upper,max(rule.lower,number(v))))
+                elif method in ("robust_mad","robust_iqr"):
+                    rule=fit_robust_scale(xs,method.removeprefix("robust_"),quantile_range=step.get("quantile_range"))
+                    fit.update(center=rule.center,scale=rule.scale,n_finite=rule.n_finite,quantile_range=rule.quantile_range)
+                    transform=lambda v: "" if number(v) is None else _number_text((number(v)-rule.center)/rule.scale)
+                elif method in ("advanced_standard","advanced_minmax","maxabs"):
+                    rule=fit_affine_scale(xs,method.removeprefix("advanced_"),feature_range=step.get("feature_range"))
+                    fit.update(center=rule.center,scale=rule.scale,offset=rule.offset,n_finite=rule.n_finite,feature_range=list(rule.feature_range) if rule.feature_range else None)
+                    transform=lambda v: "" if number(v) is None else _number_text((number(v)-rule.center)/rule.scale+rule.offset)
                 elif method in ("standard","minmax","robust"):
                     if method=="standard":center,scale=st.mean(xs),st.pstdev(xs)
                     elif method=="minmax":center,scale=min(xs),max(xs)-min(xs)
@@ -305,6 +418,14 @@ def prepare(records, columns, fingerprint, target, group, mode, train_pct, val_p
                         raise ValueError("Non-finite fitted limits")
                     fit.update(lower=lo,upper=hi)
                     transform=lambda v:"" if number(v) is None else _number_text(min(hi,max(lo,number(v))))
+                elif method in ("quantile_uniform","quantile_gaussian"):
+                    rule=fit_quantile_transform(xs,method.removeprefix("quantile_"))
+                    fit.update(knots=list(rule.knots),probabilities=list(rule.probabilities),n_finite=rule.n_finite)
+                    transform=lambda v: "" if number(v) is None else _number_text(rule.transform([v])[0])
+                elif method in ("advanced_boxcox","advanced_yeojohnson"):
+                    rule=fit_power_transform(xs,method.removeprefix("advanced_"),lmbda=step.get("lambda_value"))
+                    fit.update(lambda_value=rule.lmbda,n_finite=rule.n_finite,optimized=rule.optimized)
+                    transform=lambda v: "" if number(v) is None else _number_text(rule.transform([v])[0])
                 elif method in ("boxcox","yeojohnson"):
                     lam=fit_power(xs,method)
                     fit.update(lambda_value=lam,search="profile likelihood grid [-2,2], step 0.1")
@@ -346,16 +467,10 @@ def prepare(records, columns, fingerprint, target, group, mode, train_pct, val_p
         if len(distributions)<12 and after and any(number(v) is not None for v in raw):
             before_d,after_d=distribution(raw),distribution(after)
             if before_d and after_d:distributions.append({"column":name,"before":before_d,"after":after_d})
-    advisor=[]
-    for j,name in enumerate(columns):
-        if j==target or j==group:continue
-        values=[r[j] for r in train_original]
-        finite=sum(number(v) is not None for v in values)
-        blanks=sum(not v.strip() for v in values)
-        if blanks and finite==len(values)-blanks and finite:
-            advisor.append({"column":name,"method":"median","reason":"numeric training values with blank cells","blank_train":blanks})
-        elif blanks and finite==0 and any(v.strip() for v in values):
-            advisor.append({"column":name,"method":"mode","reason":"categorical training values with blank cells","blank_train":blanks})
+    from xtrust.science.imputation_policy import imputation_policy
+    advice_features=[j for j in feature_indices if j not in (group,identifier_column)]
+    raw_policy=imputation_policy(train_original,columns,advice_features,'smart_guided')
+    advisor=[dict(column=v['column'],method=v['method'],reason='original training feature',blank_train=v['missing']) for v in raw_policy['suggestions']]
     leakage_flags=[]
     for j,name in enumerate(columns):
         if j in (target,group,timestamp) or j in dropped:continue
@@ -378,4 +493,29 @@ def prepare(records, columns, fingerprint, target, group, mode, train_pct, val_p
                           "Ordered mode assumes input row order is chronological; timestamps are not verified.",
                           "Numeric transforms treat non-finite or nonnumeric cells as missing; review residual missing counts.",
                           "Ordinal codes are arbitrary category indices, not measured rank.","Ordered backward fill and interpolation use future values within each partition; retrospective analysis only, not forecasting." ]}
+    eligible_advice=[j for j in feature_indices if j not in (group,identifier_column) and not any(s['column']==j for s in normalized)]
+    manifest['imputation_policies']={m:imputation_policy(train_original,columns,eligible_advice,m) for m in ('automatic','smart_guided','expert')}
+    from xtrust.science.outlier_policy import outlier_policy
+    manifest["outlier_policies"]={m:outlier_policy(train_original,columns,eligible_advice,m) for m in ("automatic","smart_guided","expert")}
+    from xtrust.science.missingness_graphics import paired_graphics
+    if len(train_original_ids)<=50000 and len(columns)<=512:
+        manifest["missingness_graphics"]=paired_graphics(train_original_ids,parts["train"],columns,out_columns,[j for j in feature_indices if j not in (group,identifier_column)])
+    from xtrust.science.encoding_advisor import encoding_advisor, comparison_histogram
+    encoding_features=[j for j in eligible_advice if j not in (target,group,timestamp,identifier_column)]
+    manifest["encoding_policies"]={m:encoding_advisor(train_original,columns,encoding_features,m) for m in ("automatic","smart_guided","expert")}
+    graphics=[]
+    if len(train_original_ids)<=50000:
+        originals=dict(train_original_ids)
+        for j in feature_indices:
+            if j in (target,group,timestamp,identifier_column) or len(index_map[j])!=1 or len(graphics)>=12:
+                continue
+            pairs=[(originals[i][j],row[index_map[j][0]]) for i,row in parts["train"] if i in originals]
+            if not pairs or not any(number(a) is not None and number(b) is not None for a,b in pairs):
+                continue
+            try:
+                histogram=comparison_histogram([a for a,b in pairs],[b for a,b in pairs])
+            except ValueError:
+                continue
+            graphics.append(dict(column=columns[j],scope="train_only",**histogram))
+    manifest["encoding_graphics"]=graphics
     return Prepared(out_columns,parts,manifest,fit_assets)

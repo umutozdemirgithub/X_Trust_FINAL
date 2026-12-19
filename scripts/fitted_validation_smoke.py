@@ -49,6 +49,12 @@ def check():
             assert len(bridge.labSummary["folds"])==4
             with patch.object(QFileDialog,"getSaveFileName",return_value=(str(folds),"JSON")):click("exportValidation")
             assert json.loads(folds.read_text())["outer_training_rows"]==56
+            assert bridge.workflowStatus["validation"] == "CURRENT"
+            obj("cvGap").setProperty("currentIndex",2)
+            assert bridge.workflowStatus["validation"] == "STALE"
+            assert not bridge.validationReady and not obj("exportValidation").property("enabled")
+            with patch.object(QFileDialog,"getSaveFileName",side_effect=AssertionError("stale fold export opened dialog")):
+                assert not bridge.exportValidation(False)
             bridge.load(QUrl.fromLocalFile(str(base/"SCIENTIFIC_PIPELINE_NEW_DATA.csv")));state["phase"]=4
         elif p==4:
             assert bridge.profile["rows"]==6 and not bridge.prepSummary and not bridge.validationReady

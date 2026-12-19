@@ -1,0 +1,1 @@
+HF06-E01: immutable split and validation artifact identities; existing application validation export includes both IDs. Not a pre-fit lock or training authorization gate. Group/time validation remains delegated to existing planner. UI, additional CV methods, registry persistence, STALE integration and Windows acceptance pending.

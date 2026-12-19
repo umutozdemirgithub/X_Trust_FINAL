@@ -1,0 +1,1 @@
+HF09J recovery candidate. Selection stability by comparable fold-local selector input schema; excludes selectors downstream of dimensionality reduction. Targeted: 24 passed. Full regression: see log; exit code unavailable. QML runtime, advisor UI and Windows acceptance pending. Not frozen.
