@@ -2,6 +2,7 @@
 import csv
 import io
 import json
+import math
 from pathlib import Path
 from zipfile import ZipFile, ZIP_DEFLATED
 
@@ -68,13 +69,60 @@ def validate_plan(plan, columns):
             clean=normalize_temporal(step)
         if clean["method"]=="knn":
             predictor,k=step.get("predictor"),step.get("k")
-            if type(predictor) is not int or predictor not in range(n) or predictor in (target,group,clean["column"]) or type(k) is not int or not 1<=k<=15:
+            if type(predictor) is not int or predictor not in range(n) or predictor in (target,group,timestamp,clean["column"]) or type(k) is not int or not 1<=k<=15:
                 raise ValueError("Invalid KNN draft")
             clean.update(predictor=predictor,k=k)
             if "predictors" in step:
                 pp=step["predictors"]
                 if not isinstance(pp,list) or not 2<=len(pp)<=4 or any(type(v) is not int or v not in range(n) or v in (target,group,timestamp,clean["column"]) for v in pp) or len(set(pp))!=len(pp) or pp[0]!=predictor:raise ValueError("Invalid multivariate predictors")
                 clean["predictors"]=pp
+        method=clean["method"]
+        def finite(key):
+            v=step[key]
+            if type(v) not in (int,float) or not math.isfinite(v):raise ValueError("Invalid "+key)
+            return v
+        def interval(key,unit=False):
+            v=step[key]
+            if (not isinstance(v,list) or len(v)!=2 or any(type(x) not in (int,float) or not math.isfinite(x) for x in v)
+                    or not v[0]<v[1] or unit and not 0<=v[0]<v[1]<=1):
+                raise ValueError("Invalid "+key)
+            return v.copy()
+        if method in ("onehot","ordinal","frequency","count","target_encoding") and "unknown_policy" in step:
+            if step["unknown_policy"] not in ("fallback","reject"):raise ValueError("Invalid unknown policy")
+            clean["unknown_policy"]=step["unknown_policy"]
+        if method=="ordinal" and "order" in step:
+            order=step["order"]
+            if not isinstance(order,list) or not 1<=len(order)<=32 or any(not isinstance(v,str) or not v.strip() or len(v)>256 for v in order) or len(set(order))!=len(order):raise ValueError("Invalid ordinal order")
+            clean["order"]=order.copy()
+        if method in ("frequency","count") and "min_count" in step:
+            if type(step["min_count"]) is not int or step["min_count"]<1:raise ValueError("Invalid min_count")
+            clean["min_count"]=step["min_count"]
+        if method=="target_encoding":
+            if group>=0 or mode not in ("random","stratified"):raise ValueError("Target encoding requires IID split")
+            if "smoothing" in step:
+                if finite("smoothing")<0:raise ValueError("Invalid smoothing")
+                clean["smoothing"]=step["smoothing"]
+            if "task" in step:
+                if step["task"] not in ("regression","binary"):raise ValueError("Invalid target encoding task")
+                clean["task"]=step["task"]
+        if method=="constant":
+            value=step.get("value")
+            if not isinstance(value,str) or not value.strip() or len(value)>256:raise ValueError("Invalid constant value")
+            clean["value"]=value
+        if method=="iterative":
+            pp=step.get("predictors")
+            if not isinstance(pp,list) or not 1<=len(pp)<=31 or any(type(v) is not int or v not in range(n) or v in (target,group,timestamp,clean["column"]) for v in pp) or len(set(pp))!=len(pp):raise ValueError("Invalid iterative predictors")
+            clean["predictors"]=pp.copy()
+        if method=="advanced_minmax" and "feature_range" in step:clean["feature_range"]=interval("feature_range")
+        if method in ("advanced_boxcox","advanced_yeojohnson") and "lambda_value" in step:clean["lambda_value"]=finite("lambda_value")
+        if method=="robust_iqr" and "quantile_range" in step:clean["quantile_range"]=interval("quantile_range",True)
+        if method in ("clip_mad","clip_zscore") and "threshold" in step:
+            if finite("threshold")<=0:raise ValueError("Invalid threshold")
+            clean["threshold"]=step["threshold"]
+        if method=="winsorize":
+            for key in ("lower_quantile","upper_quantile"):
+                if key in step:clean[key]=finite(key)
+            if not 0<=clean.get("lower_quantile",.01)<clean.get("upper_quantile",.99)<=1:raise ValueError("Invalid winsorize quantiles")
         steps.append(clean)
     result={"schema":"xtrust-pipeline-draft-v1","columns":list(columns),"target":target,"group":group,"mode":mode,"train":train,"validation":val,"seed":seed,"dedup":plan["dedup"],"steps":steps}
     workflow_mode=plan.get("workflow_mode","expert")
@@ -86,6 +134,15 @@ def validate_plan(plan, columns):
     if type(identifier) is not int or not -1<=identifier<n or (identifier>=0 and identifier not in excluded):raise ValueError("Invalid identifier column")
     if identifier>=0:result["identifier_column"]=identifier
     if excluded:result["excluded_features"]=excluded
+    terminal=set(excluded)
+    for item in steps:
+        j=item["column"];method=item["method"]
+        if j in terminal or j==group and method!="drop" or j==timestamp and method not in ("drop","ts_cyclic"):
+            raise ValueError("Draft transformation conflicts with protected/terminal role")
+        if any(v in terminal for v in item.get("predictors",[item["predictor"]] if "predictor" in item else [])):
+            raise ValueError("Draft predictor has been removed or encoded")
+        if method=="ts_cyclic" and j!=timestamp:raise ValueError("Calendar encoding requires timestamp")
+        if method in ("drop","onehot","ordinal","frequency","count","target_encoding"):terminal.add(j)
     if timestamp>=0:
         if timestamp==identifier:raise ValueError("Timestamp and identifier must be distinct")
         if mode!="chronological" and timestamp not in excluded and not any(s["column"]==timestamp and s["method"]=="drop" for s in steps):raise ValueError("Timestamp must not become a predictor")

@@ -519,6 +519,19 @@ def prepare(records, columns, fingerprint, target, group, mode, train_pct, val_p
                           "Ordered mode assumes input row order is chronological; timestamps are not verified.",
                           "Numeric transforms treat non-finite or nonnumeric cells as missing; review residual missing counts.",
                           "Ordinal codes are arbitrary category indices, not measured rank.","Ordered backward fill and interpolation use future values within each partition; retrospective analysis only, not forecasting." ]}
+    # Explicit lineage rather than inferring a relationship from name prefixes.
+    # index_map tracks replaced columns; appended outputs are recorded by the
+    # transformation report. Resolve final indices after all removals/expansions.
+    lineage=[]
+    for j,name in enumerate(columns):
+        role=("target" if j==target else "group" if j==group else "timestamp" if j==timestamp
+              else "identifier" if j==identifier_column else "excluded" if j in excluded else "predictor")
+        steps_for=[(spec,fit) for spec,fit in zip(normalized,learned) if spec["column"]==j]
+        primary=[out_columns[i] for i in index_map[j]]
+        generated=[v for spec,fit in steps_for for v in fit.get("output_columns",[]) if v in out_columns and v not in primary]
+        lineage.append(dict(source_index=j,source=name,role=role,primary_outputs=primary,
+                            derived_outputs=list(dict.fromkeys(generated)),methods=[sp["method"] for sp,_ in steps_for]))
+    manifest["source_output_lineage"]=lineage
     eligible_advice=[j for j in feature_indices if j not in (group,identifier_column) and not any(s['column']==j for s in normalized)]
     manifest['imputation_policies']={m:imputation_policy(train_original,columns,eligible_advice,m) for m in ('automatic','smart_guided','expert')}
     from xtrust.science.outlier_policy import outlier_policy

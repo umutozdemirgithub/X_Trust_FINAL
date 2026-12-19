@@ -20,3 +20,7 @@ G09 source gates: 942 passed, 1 skipped, 4 warnings, exit 0; G09 Qt offscreen te
 
 ## Current development checkpoint: HF06-G10-MODES-CANDIDATE (2026-12-20)
 Verified parent G09 HEAD a0a8f2be282105d63996fb8f39409cec56786fdd, TREE 35e19eaab05fc1362bbe810cf8749823d1cb36f5; ZIP SHA-256 994541a02792203990292da737949de2e43ee5aaf3fdbb381ff8bb0e057c21ac, 530/530 source manifest verified. G10 consolidated mode policy and Qt decision flow, explicit pipeline approval, conditional CV reporting, mode provenance and restored CNN runtime smoke. See HF06_G10_DEVELOPMENT_REPORT.md. Physical Windows/EXE acceptance remains pending. Next G11 AURORA Preprocessing Studio.
+
+## Current development checkpoint: HF06-G11-AURORA-STUDIO-CANDIDATE (2026-12-20)
+Verified G10 parent HEAD 8a8c67dc46328a36109c5e85aeef3f1f7a130386, TREE 6638dd1c39acae9f9bb49fa567966637bbabb91e; ZIP SHA-256 48f260ff33366269102cf7b13035ddc1134e87f495b1844f2b3a94ff38377d1a, 549/549 manifest entries.
+G11 source lineage, paired train-only audit/plots/export, searchable ordered editor, mode/approval visibility and draft fidelity. Backend 951 PASS, 1 SKIP, 4 WARNING; Qt gates passed. See HF06_G11_DEVELOPMENT_REPORT.md. Physical Windows/EXE remains pending. Next G12 Scientific Advisor & Provenance.

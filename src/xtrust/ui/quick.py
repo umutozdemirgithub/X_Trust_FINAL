@@ -32,6 +32,7 @@ from xtrust.application.dashboard import dashboard, report_text
 from xtrust.application.model_training import run_selected_experiment, overview, export_experiment, report_text as model_report, model_specs
 from xtrust.application.pipeline_registry import PipelineRegistry
 from xtrust.application.locked_protocol import LockedProtocol, ProtocolRegistry, training_plan, save_protocol
+from xtrust.application.preprocessing_studio import comparison as studio_comparison, export_comparison as studio_export
 from xtrust.application.preprocessing import prepare, preview as prep_preview, export_bundle, save_plan, load_plan, save_fitted, transform_to_csv, plan_validation, export_validation, temporal_resample_preview, export_temporal_sorted, PREPROCESSING_MODES, mode_report, stage_mode_draft
 
 
@@ -566,6 +567,23 @@ class Bridge(QObject):
         return {"columns":self.data["columns"],"total":current["total"],
                 "rows":[[r[0],*[v[:512] for v in self.explorer.records[r[0]-1]]] for r in current["rows"]]}
 
+    @Slot(int,str,str,int,result="QVariantMap")
+    def studioComparison(self,source,output,filter_key,page):
+        if not self.prep_result or not self.workflow.current("prep") or self._any_busy():
+            return {"error":"Current fitted pipeline required"}
+        try:
+            return studio_comparison(self.explorer.records,self.prep_result,source,output,filter_key,page)
+        except (ValueError,TypeError,KeyError,ArithmeticError) as exc:return {"error":str(exc)}
+
+    @Slot(int,str,result=str)
+    def exportStudioComparison(self,source,output):
+        if not self.prep_result or not self.workflow.current("prep") or self._any_busy():return ""
+        path,_=QFileDialog.getSaveFileName(None,"Training pairs / Eğitim çiftleri","XTRUST_TRAINING_PAIRS.csv","CSV (*.csv)")
+        if not path:return ""
+        try:
+            return f"CSV saved / kaydedildi: {studio_export(self.explorer.records,self.prep_result,source,output,path)}"
+        except (ValueError,TypeError,KeyError,OSError) as exc:return str(exc)
+
     @Slot(int,int,str,result="QVariantMap")
     def temporalResamplePreview(self, feature, interval, reducer):
         if not self.prep_result or not self.workflow.current("prep") or self._any_busy():
@@ -1097,7 +1115,7 @@ def main():
         def check_startup():
             required = ("preprocessingPane", "modelPane", "cnnTrainingPane")
             ok = (root.property("visible") and root.property("workflowReady")
-                  and "HF06-G10-CANDIDATE" in root.property("title")
+                  and "HF06-G11-CANDIDATE" in root.property("title")
                   and all(root.findChild(QObject, name) is not None for name in required)
                   and set(bridge.workflowStatus.values()) == {"NOT_RUN"})
             app.exit(0 if ok else 2)

@@ -6,10 +6,38 @@ ApplicationWindow {
     id: win
     visible: true
     width: 1440; height: 900; minimumWidth: 760; minimumHeight: 650
-    title: "X-Trust | Research Studio — HF06-G10-CANDIDATE"
+    title: "X-Trust | Research Studio — HF06-G11-CANDIDATE"
     property bool workflowReady: false
+    property bool localeSwitching: false
+    function toggleLocale() {
+        if(localeSwitching)return
+        // Localized ComboBox models are rebuilt by Qt; preserve semantic
+        // selections and avoid publishing transient empty roles.
+        var controls=[targetBox,groupBox,timestampBox,idBox,modeBox,trainBox,valBox,imputationMode,
+                      methodFamilyBox,featureBox,methodBox,predictorBox,predictor2,kBox,temporalCycle,unknownBox,taskBox,
+                      cvMode,cvK,cvGap,cvTime,partitionBox,studioSource,studioOutput,studioFilter,
+                      taskModel,familyFilter,algorithm,validationMode,foldCount,gapCount,imbalanceMethod,imbalanceK,multiTask,multiAlgorithm]
+        var indices=controls.map(function(c){return c.currentIndex})
+        var params=modelPane.values,cnnParams=cnnPane.params,oldModel=modelPane.modelKey,oldTask=modelPane.taskKey
+        localeSwitching=true
+        turkish=!turkish
+        Qt.callLater(function(){
+            for(var i=0;i<controls.length;i++)if(indices[i]>=0&&indices[i]<controls[i].count)controls[i].currentIndex=indices[i]
+            if(modelPane.modelKey===oldModel&&modelPane.taskKey===oldTask)modelPane.values=params
+            if(modelPane.taskKey===oldTask)cnnPane.params=cnnParams
+            localeSwitching=false
+            prepPane.publishRoles()
+            syncWorkflow("science",sciencePane.configSignature)
+            syncWorkflow("prep",prepPane.configSignature)
+            syncWorkflow("validation",prepPane.validationSignature)
+            syncWorkflow("model",modelPane.runSignature)
+            syncWorkflow("comparison",modelPane.comparisonSignature)
+            syncWorkflow("cnn",cnnPane.signature)
+            syncWorkflow("multi",modelPane.multiSignature)
+        })
+    }
     function syncWorkflow(channel, signature) {
-        if(workflowReady)backend.updateWorkflow(channel,signature)
+        if(workflowReady&&!localeSwitching)backend.updateWorkflow(channel,signature)
     }
     Component.onCompleted: {
         workflowReady=true
@@ -460,7 +488,7 @@ ApplicationWindow {
                 Txt { text: " / RESEARCH STUDIO"; color: muted; visible: win.width > 1100 }
                 Item { Layout.fillWidth: true }
                 Action { text: win.effects ? t("Aurora: ON", "Aurora: AÇIK") : t("Aurora: OFF", "Aurora: KAPALI"); primary: win.effects; onClicked: win.effects = !win.effects }
-                Action { text: turkish ? "TR / EN" : "EN / TR"; onClicked: win.turkish = !win.turkish }
+                Action { objectName:"toggleStudioLanguage";text: turkish ? "TR / EN" : "EN / TR";enabled:!win.localeSwitching;onClicked:win.toggleLocale() }
                 Action { text: dark ? "☀ Light" : "☾ Dark"; onClicked: win.dark = !win.dark }
             }
         }
@@ -577,7 +605,7 @@ ApplicationWindow {
                 readonly property string signature: JSON.stringify([win.p.sha256||"",task,target,timestamp,group,validFeatures,params,cnnSeed.value,cnnTrain.value,cnnVal.value,cnnArena.checked])
                 readonly property bool stale: win.workflow.cnn==="STALE"
                 onSignatureChanged: {
-                    if(cnnConfirm)cnnConfirm.checked=false
+                    if(cnnConfirm&&!win.localeSwitching)cnnConfirm.checked=false
                     win.syncWorkflow("cnn",signature)
                 }
                 onTaskChanged: params=({})
@@ -1155,13 +1183,13 @@ ApplicationWindow {
                 readonly property bool dirty: win.workflow.prep!=="CURRENT"
                 readonly property string configSignature: JSON.stringify([win.p.sha256||"",draft()])
                 readonly property string validationSignature: JSON.stringify([cvMode.currentIndex,cvK.currentIndex,cvGap.currentIndex,cvTime.currentIndex,seedBox.text])
-                onConfigSignatureChanged: {win.syncWorkflow("prep",configSignature);if(testConfirm)testConfirm.checked=false}
+                onConfigSignatureChanged: {win.syncWorkflow("prep",configSignature);if(testConfirm&&!win.localeSwitching)testConfirm.checked=false}
                 onValidationSignatureChanged: win.syncWorkflow("validation",validationSignature)
                 // Raw roles are independent of fitted pipeline drop operations.
                 readonly property var rawFeatureIndices: { var target=targetBox.currentIndex-1, group=groupBox.currentIndex-1, stamp=timestampBox.currentIndex-1, ident=identifierColumn, excluded=excludedFeatures; return cols.map(function(c,i){return i}).filter(function(i){return i!==target&&i!==group&&i!==stamp&&i!==ident&&excluded.indexOf(i)<0}) }
                 readonly property string roleSignature: JSON.stringify([win.p.sha256||"",targetBox.currentIndex-1,rawFeatureIndices,timestampBox.currentIndex-1,groupBox.currentIndex-1,identifierColumn])
                 function publishRoles() {
-                    if(win.workflowReady)backend.publishDataRoles(win.p.sha256||"",targetBox.currentIndex-1,rawFeatureIndices,timestampBox.currentIndex-1,groupBox.currentIndex-1,identifierColumn)
+                    if(win.workflowReady&&!win.localeSwitching)backend.publishDataRoles(win.p.sha256||"",targetBox.currentIndex-1,rawFeatureIndices,timestampBox.currentIndex-1,groupBox.currentIndex-1,identifierColumn)
                 }
                 onRoleSignatureChanged: publishRoles()
                 property int multiRoleRevision: 0
@@ -1170,6 +1198,33 @@ ApplicationWindow {
                 property var steps: []
                 property var excludedFeatures: []
                 property int identifierColumn: -1
+                property int studioPage: 0
+                readonly property var studioSources: (summary.source_output_lineage||[]).filter(function(l){return ["predictor","excluded","timestamp"].indexOf(l.role)>=0})
+                readonly property var studioSelected: studioSources[studioSource.currentIndex]||{}
+                readonly property var studioOutputs: (studioSelected.primary_outputs||[]).concat(studioSelected.derived_outputs||[])
+                readonly property var studioResult: {
+                    var rev=summary, busy=backend.busy||backend.prepBusy||backend.scienceBusy||backend.modelBusy||backend.comparisonBusy||backend.cnnBusy
+                    if(tab!==2||dirty||busy||studioSelected.source_index===undefined)return {}
+                    var output=studioOutputs[studioOutput.currentIndex]||""
+                    if(studioOutputs.length&&!output)return {}
+                    return backend.studioComparison(studioSelected.source_index,output,["all","changed","missing","unchanged"][studioFilter.currentIndex]||"all",studioPage)
+                }
+                function methodFamily(key) {
+                    if(key.indexOf("ts_")===0||["ffill","bfill","interpolate"].indexOf(key)>=0)return 5
+                    if(["mean","median","mode","knn","constant","missing_indicator","iterative"].indexOf(key)>=0)return 1
+                    if(["winsorize","clip_mad","clip_zscore","clip_iqr","clip_z"].indexOf(key)>=0)return 2
+                    if(["ordinal","onehot","frequency","count","target_encoding"].indexOf(key)>=0)return 4
+                    if(key==="drop")return 6
+                    return 3
+                }
+                readonly property var visibleMethods: methods.filter(function(m){
+                    var q=methodSearch.text.trim().toLowerCase()
+                    return (methodFamilyBox.currentIndex===0||methodFamily(m[0])===methodFamilyBox.currentIndex)&&(!q||m[0].toLowerCase().indexOf(q)>=0||m[1].toLowerCase().indexOf(q)>=0)
+                })
+                onVisibleMethodsChanged: if(methodBox)methodBox.currentIndex=visibleMethods.length?0:-1
+                function parameterText(step) {
+                    var a=[];Object.keys(step).forEach(function(k){if(k!=="column"&&k!=="method")a.push(k+"="+JSON.stringify(step[k]))});return a.join(" · ")
+                }
                 readonly property string workflowMode: ["automatic","smart_guided","expert"][imputationMode.currentIndex]||"smart_guided"
                 readonly property var modeReport: summary.mode_report||{}
                 function modeReason(code) {
@@ -1216,12 +1271,13 @@ ApplicationWindow {
                     })
                 }
                 function canAddStep(i,methodIndex) {
-                    if(i<0||methodIndex<0||i===identifierColumn||i===targetBox.currentIndex-1)return false
-                    var method=methods[methodIndex][0]
+                    if(i<0||methodIndex<0||methodIndex>=visibleMethods.length||i===identifierColumn||i===targetBox.currentIndex-1||excludedFeatures.indexOf(i)>=0)return false
+                    var method=visibleMethods[methodIndex][0]
+                    if(steps.some(function(s){return s.column===i&&["drop","onehot","ordinal","frequency","count","target_encoding"].indexOf(s.method)>=0}))return false
                     if(method.indexOf("ts_")===0)return modeBox.currentIndex===3&&timestampBox.currentIndex>0&&(method==="ts_cyclic"?i===timestampBox.currentIndex-1:eligibleFeature(i)&&excludedFeatures.indexOf(i)<0)
-                    return eligibleFeature(i)||((i===groupBox.currentIndex-1||i===timestampBox.currentIndex-1)&&methods[methodIndex][0]==="drop")
+                    return eligibleFeature(i)||((i===groupBox.currentIndex-1||i===timestampBox.currentIndex-1)&&method==="drop")
                 }
-                readonly property string chosenMethod: (methods[methodBox.currentIndex]||[])[0]||""
+                readonly property string chosenMethod: (visibleMethods[methodBox.currentIndex]||[])[0]||""
                 function validPredictors() {
                     var a=predictorBox.currentIndex,b=predictor2.currentIndex-1
                     return a>=0&&a!==featureBox.currentIndex&&eligibleFeature(a)&&excludedFeatures.indexOf(a)<0&&(b<0||(b!==a&&b!==featureBox.currentIndex&&eligibleFeature(b)&&excludedFeatures.indexOf(b)<0))
@@ -1243,13 +1299,13 @@ ApplicationWindow {
                 function resetDataset(){
                     var fp=p.sha256||""
                     if(fp===fingerprint)return
-                    fingerprint=fp;imputationMode.currentIndex=1;steps=[];excludedFeatures=[];identifierColumn=-1;idBox.currentIndex=0;page=0;partition="train";before=false;tab=0;feedback=""
+                    fingerprint=fp;imputationMode.currentIndex=1;methodFamilyBox.currentIndex=0;methodSearch.text="";studioPage=0;steps=[];excludedFeatures=[];identifierColumn=-1;idBox.currentIndex=0;page=0;partition="train";before=false;tab=0;feedback=""
                     targetBox.currentIndex=0;groupBox.currentIndex=0;partitionBox.currentIndex=0;timestampBox.currentIndex=0
                 }
                 function titleFor(method){for(var i=0;i<methods.length;i++)if(methods[i][0]===method)return methods[i][1];return method}
                 function addStep() {
                     if(!canAddStep(featureBox.currentIndex,methodBox.currentIndex))return
-                    var step={column:featureBox.currentIndex,method:methods[methodBox.currentIndex][0]}
+                    var step={column:featureBox.currentIndex,method:visibleMethods[methodBox.currentIndex][0]}
                     if(["ts_lag","ts_rolling_mean","ts_rolling_std"].indexOf(step.method)>=0){if(!temporalWindow.acceptableInput||(step.method==="ts_rolling_std"&&Number(temporalWindow.text)<2))return;step.window=Number(temporalWindow.text)}
                     if(step.method==="ts_cyclic")step.cycle=["hour","weekday","month"][temporalCycle.currentIndex]
                     if(step.method==="knn"){step.predictor=predictorBox.currentIndex;step.k=Number(kBox.currentText);if(predictor2.currentIndex>0)step.predictors=[step.predictor,predictor2.currentIndex-1]}
@@ -1307,7 +1363,7 @@ ApplicationWindow {
                     Txt { text: win.rolesPage?t("DATA HUB / DATA ROLES","VERİ ÇALIŞMA ALANI / VERİ ROLLERİ"):t("WORKSPACE  /  PREPROCESSING","ÇALIŞMA ALANI  /  ÖN İŞLEME"); color:muted; font.pixelSize:12 }
                     RowLayout {
                         Layout.fillWidth:true
-                        Txt { text:win.rolesPage?t("Data Hub · Data Roles","Veri Merkezi · Veri Rolleri"):t("Intelligent Preprocessing","Akıllı Veri Ön İşleme");font.pixelSize:28;font.bold:true;Layout.fillWidth:true;wrapMode:Text.Wrap }
+                        Txt { text:win.rolesPage?t("Data Hub · Data Roles","Veri Merkezi · Veri Rolleri"):t("Preprocessing Studio","Ön İşleme Stüdyosu");font.pixelSize:28;font.bold:true;Layout.fillWidth:true;wrapMode:Text.Wrap }
                         Action { text:t("‹ Data Hub","‹ Veri Merkezi");onClicked:{win.openHub(0)} }
                     }
                     Rectangle {
@@ -1398,6 +1454,19 @@ ApplicationWindow {
                             ProgressBar{visible:backend.prepBusy;indeterminate:true;Layout.fillWidth:true}
                         }
                     }
+                    GridLayout{visible:!win.rolesPage;Layout.fillWidth:true;columns:prepPane.availableWidth>=850?4:2
+                        Repeater{model:[[t("Data roles","Veri rolleri"),prepPane.rolesValid()?t("Ready","Hazır"):t("Required","Gerekli"),prepPane.rolesValid()],
+                                        [t("Draft steps","Taslak adımları"),String(prepPane.steps.length),prepPane.selectionValid()],
+                                        [t("Fitted pipeline","Fit edilmiş akış"),win.workflowLabel("prep"),!prepPane.dirty],
+                                        [t("Pipeline approval","Akış onayı"),backend.pipelineStatus,backend.pipelineStatus==="APPROVED"]]
+                            delegate:Card{required property var modelData;Layout.fillWidth:true;Layout.preferredHeight:75;border.color:modelData[2]?accent:edge
+                                ColumnLayout{anchors.fill:parent;anchors.margins:10
+                                    Txt{text:modelData[0];color:muted;Layout.fillWidth:true;elide:Text.ElideRight}
+                                    Txt{text:modelData[1];font.pixelSize:19;font.bold:true;color:modelData[2]?accent:ink;Layout.fillWidth:true;elide:Text.ElideRight}
+                                }
+                            }
+                        }
+                    }
                     Card{visible:!win.rolesPage;Layout.fillWidth:true;implicitHeight:modeLayout.implicitHeight+24
                         ColumnLayout{id:modeLayout;anchors.fill:parent;anchors.margins:12;spacing:7
                             RowLayout{Layout.fillWidth:true
@@ -1405,18 +1474,18 @@ ApplicationWindow {
                                 ScienceCombo{id:imputationMode;objectName:"preprocessingWorkflowMode";model:[t("Automatic","Otomatik"),t("Smart Guided","Akıllı Rehber"),t("Expert","Uzman")];currentIndex:1;Layout.preferredWidth:200;enabled:!backend.prepBusy}
                             }
                             Txt{Layout.fillWidth:true;wrapMode:Text.Wrap;color:muted;text:prepPane.workflowMode==="automatic"?t("Run the baseline draft, then stage the complete conservative bundle. Nothing is silently fitted or approved.","Temel taslağı çalıştırın, ardından korumacı öneri paketini ekleyin. Gizli fit veya onay yapılmaz."):prepPane.workflowMode==="smart_guided"?t("Review training-only evidence and select individual recommendations.","Yalnızca eğitim kanıtlarını inceleyip tek tek öneri seçin."):t("Inspect diagnostics and build your own pipeline. All scientific guards remain active.","Tanıları inceleyip akışınızı kendiniz kurun. Bilimsel korumalar aktiftir.")}
-                            Txt{visible:prepPane.dirty;Layout.fillWidth:true;wrapMode:Text.Wrap;text:t("Run the current pipeline to refresh mode diagnostics.","Mod tanılarını yenilemek için mevcut akışı çalıştırın.");color:muted}
+                            Txt{visible:prepPane.dirty&&(prepPane.tab===0||prepPane.tab===1);Layout.fillWidth:true;wrapMode:Text.Wrap;text:t("Run the current pipeline to refresh mode diagnostics.","Mod tanılarını yenilemek için mevcut akışı çalıştırın.");color:muted}
                             Action{objectName:"stageAutomaticDraft";visible:!prepPane.dirty&&prepPane.workflowMode==="automatic";Layout.fillWidth:true;primary:true;text:t("Stage safe draft","Güvenli taslak oluştur")+" ("+(prepPane.modeReport.automatic_ids||[]).length+")";enabled:!backend.prepBusy&&(prepPane.modeReport.automatic_ids||[]).length>0;onClicked:prepPane.applyModeAdvice([])}
-                            Repeater{model:prepPane.dirty||prepPane.workflowMode==="expert"?[]:(prepPane.modeReport.suggestions||[]).filter(function(p){return prepPane.workflowMode!=="automatic"||(prepPane.modeReport.automatic_ids||[]).indexOf(p.id)>=0})
+                            Repeater{model:prepPane.dirty||prepPane.tab>1||prepPane.workflowMode==="expert"?[]:(prepPane.modeReport.suggestions||[]).filter(function(p){return prepPane.workflowMode!=="automatic"||(prepPane.modeReport.automatic_ids||[]).indexOf(p.id)>=0})
                                 delegate:RowLayout{required property var modelData;Layout.fillWidth:true
                                     Txt{Layout.fillWidth:true;wrapMode:Text.Wrap;text:modelData.column+" · "+prepPane.titleFor(modelData.step.method)+" — "+prepPane.modeReason(modelData.reason)}
                                     Action{objectName:"modeAdvice_"+modelData.id;visible:prepPane.workflowMode==="smart_guided";enabled:!backend.prepBusy;text:t("Stage","Taslağa ekle");onClicked:prepPane.applyModeAdvice([modelData.id])}
                                 }
                             }
-                            Repeater{model:prepPane.dirty?[]:(prepPane.modeReport.reviews||[])
+                            Repeater{model:prepPane.dirty||prepPane.tab>1?[]:(prepPane.modeReport.reviews||[])
                                 delegate:Txt{required property var modelData;Layout.fillWidth:true;wrapMode:Text.Wrap;color:hues[2];text:modelData.column+" — "+prepPane.modeReason(modelData.reason)}
                             }
-                            Repeater{model:prepPane.dirty||prepPane.workflowMode!=="expert"?[]:(prepPane.modeReport.diagnostics||[])
+                            Repeater{model:prepPane.dirty||prepPane.tab>1||prepPane.workflowMode!=="expert"?[]:(prepPane.modeReport.diagnostics||[])
                                 delegate:Txt{required property var modelData;Layout.fillWidth:true;wrapMode:Text.Wrap;text:modelData.column+" · "+modelData.kind+" · "+t("Missing: ","Eksik: ")+modelData.missing+" · "+t("Unique: ","Tekil: ")+modelData.cardinality}
                             }
                             Txt{visible:!prepPane.dirty;Layout.fillWidth:true;wrapMode:Text.Wrap;color:muted;text:t("Outlier treatment, resampling, class weights and time windows require task/protocol review. CV of a training-selected draft is conditional; use independent evaluation.","Aykırı değer işlemi, yeniden örnekleme, sınıf ağırlıkları ve zaman pencereleri görev/protokol incelemesi gerektirir. Eğitimden seçilen taslağın CV'si koşulludur; bağımsız değerlendirme kullanın.")}
@@ -1463,8 +1532,14 @@ ApplicationWindow {
                             ColumnLayout{id:addConfig;anchors.fill:parent;anchors.margins:14;spacing:8
                                 Txt{text:t("Add transformation","Dönüşüm ekle");font.pixelSize:17;font.bold:true}
                                 RowLayout{Layout.fillWidth:true
+                                    ScienceCombo{id:methodFamilyBox;objectName:"prepMethodFamily";Layout.preferredWidth:220;model:[t("All methods","Tüm yöntemler"),t("Missing data","Eksik veri"),t("Outliers","Aykırı değer"),t("Scaling / power","Ölçekleme / güç"),t("Encoding","Kodlama"),t("Temporal","Zaman serisi"),t("Feature removal","Özellik çıkarma")]}
+                                    TextField{id:methodSearch;objectName:"prepMethodSearch";Layout.fillWidth:true;placeholderText:t("Search transformations","Dönüşüm ara");color:ink;background:Rectangle{color:bg;border.color:edge;radius:7}}
+                                    Action{text:t("Reset","Sıfırla");onClicked:{methodFamilyBox.currentIndex=0;methodSearch.text=""}}
+                                }
+                                Txt{Layout.fillWidth:true;wrapMode:Text.Wrap;color:muted;text:prepPane.visibleMethods.length+" / "+prepPane.methods.length+" · "+prepPane.featureRole(featureBox.currentIndex)}
+                                RowLayout{Layout.fillWidth:true
                                     ScienceCombo{id:featureBox;objectName:"prepFeature";model:cols;Layout.fillWidth:true;enabled:!backend.prepBusy}
-                                    ScienceCombo{id:methodBox;objectName:"prepMethod";model:prepPane.methods.map(function(m){return m[1]});Layout.fillWidth:true;enabled:!backend.prepBusy}
+                                    ScienceCombo{id:methodBox;objectName:"prepMethod";model:prepPane.visibleMethods.map(function(m){return m[1]});Layout.fillWidth:true;enabled:!backend.prepBusy}
                                     Action{objectName:"prepAdd";text:t("＋ Add","＋ Ekle");primary:true;enabled:!backend.prepBusy&&prepPane.canAddStep(featureBox.currentIndex,methodBox.currentIndex)&&prepPane.steps.length<40&&((prepPane.chosenMethod!=="knn"&&prepPane.chosenMethod!=="iterative")||prepPane.validPredictors())&&(prepPane.chosenMethod!=="constant"||constantBox.text.trim().length>0);onClicked:prepPane.addStep()}
                                 }
                                 RowLayout{Layout.fillWidth:true;visible:["ts_lag","ts_rolling_mean","ts_rolling_std"].indexOf(prepPane.chosenMethod)>=0
@@ -1515,12 +1590,15 @@ ApplicationWindow {
                                 }
                                 Txt{visible:prepPane.steps.length===0;text:t("No transforms: only split and optional deduplication.","Dönüşüm yok: yalnızca ayrım ve isteğe bağlı tekrar kaldırma.");color:muted;Layout.fillWidth:true;wrapMode:Text.Wrap}
                                 Repeater{model:prepPane.steps
-                                    delegate:Rectangle{required property var modelData;required property int index;Layout.fillWidth:true;implicitHeight:46;color:bg;radius:7;border.color:edge
-                                        RowLayout{anchors.fill:parent;anchors.margins:5
+                                    delegate:Rectangle{required property var modelData;required property int index;Layout.fillWidth:true;implicitHeight:stepRow.implicitHeight+12;color:bg;radius:7;border.color:edge
+                                        RowLayout{id:stepRow;anchors.fill:parent;anchors.margins:5
+                                            ColumnLayout{Layout.fillWidth:true
                                             Txt{text:(index+1)+". "+(cols[modelData.column]||"—")+"  ·  "+prepPane.titleFor(modelData.method)+(modelData.method==="knn"?" · "+(modelData.predictors||[modelData.predictor]).map(function(j){return cols[j]}).join(", ")+" · k="+modelData.k:"");Layout.fillWidth:true;elide:Text.ElideRight}
-                                            Action{text:"↑";implicitHeight:32;enabled:!backend.prepBusy&&index>0;onClicked:prepPane.moveStep(index,-1)}
-                                            Action{text:"↓";implicitHeight:32;enabled:!backend.prepBusy&&index<prepPane.steps.length-1;onClicked:prepPane.moveStep(index,1)}
-                                            Action{text:"×";implicitHeight:32;enabled:!backend.prepBusy;onClicked:prepPane.removeStep(index)}
+                                            Txt{visible:!!prepPane.parameterText(modelData);text:prepPane.parameterText(modelData);color:muted;font.pixelSize:11;Layout.fillWidth:true;wrapMode:Text.Wrap}
+                                            }
+                                            Action{objectName:"prepStepUp"+index;text:"↑";implicitHeight:32;enabled:!backend.prepBusy&&index>0;onClicked:prepPane.moveStep(index,-1)}
+                                            Action{objectName:"prepStepDown"+index;text:"↓";implicitHeight:32;enabled:!backend.prepBusy&&index<prepPane.steps.length-1;onClicked:prepPane.moveStep(index,1)}
+                                            Action{objectName:"prepStepRemove"+index;text:"×";implicitHeight:32;enabled:!backend.prepBusy;onClicked:prepPane.removeStep(index)}
                                         }
                                     }
                                 }
@@ -1592,6 +1670,78 @@ ApplicationWindow {
                                 delegate:Card{required property var modelData;required property int index;Layout.fillWidth:true;Layout.preferredHeight:84;border.color:hues[index]
                                     ColumnLayout{anchors.fill:parent;anchors.margins:10;Txt{text:modelData[0];color:muted;Layout.fillWidth:true;elide:Text.ElideRight}Txt{text:fmt(modelData[1]);color:hues[index];font.pixelSize:25;font.bold:true}}
                                 }
+                            }
+                        }
+                        Card{objectName:"studioPairedPanel";visible:prepPane.tab===2&&!prepPane.dirty&&prepPane.studioSources.length>0;Layout.fillWidth:true;implicitHeight:studioLayout.implicitHeight+24;border.color:accent
+                            ColumnLayout{id:studioLayout;anchors.fill:parent;anchors.margins:12;spacing:8
+                                Txt{text:t("Paired transformation audit","Eşleştirilmiş dönüşüm denetimi");font.pixelSize:19;font.bold:true;color:accent}
+                                Txt{Layout.fillWidth:true;wrapMode:Text.Wrap;color:muted;text:t("Training only · exact source record IDs · explicit output lineage","Yalnızca eğitim · gerçek kaynak kayıt numaraları · açık çıktı izlenebilirliği")}
+                                GridLayout{Layout.fillWidth:true;columns:prepPane.availableWidth>700?3:1
+                                    ColumnLayout{Layout.fillWidth:true
+                                        Txt{text:t("Source feature","Kaynak özellik");color:muted}
+                                        ScienceCombo{id:studioSource;objectName:"studioSource";Layout.fillWidth:true;model:prepPane.studioSources.map(function(l){return l.source});onCurrentIndexChanged:{prepPane.studioPage=0;if(studioOutput)studioOutput.currentIndex=0}}
+                                    }
+                                    ColumnLayout{Layout.fillWidth:true
+                                        Txt{text:t("Output channel","Çıktı kanalı");color:muted}
+                                        ScienceCombo{id:studioOutput;objectName:"studioOutput";Layout.fillWidth:true;model:prepPane.studioOutputs.length?prepPane.studioOutputs:[t("Removed","Çıkarıldı")];onCurrentIndexChanged:prepPane.studioPage=0}
+                                    }
+                                    ColumnLayout{Layout.fillWidth:true
+                                        Txt{text:t("Row filter","Satır filtresi");color:muted}
+                                        ScienceCombo{id:studioFilter;objectName:"studioFilter";Layout.fillWidth:true;model:[t("All","Tümü"),t("Changed / derived","Değişen / türetilen"),t("Missing","Eksik"),t("Unchanged","Değişmeyen")];onCurrentIndexChanged:prepPane.studioPage=0}
+                                    }
+                                }
+                                Txt{Layout.fillWidth:true;wrapMode:Text.Wrap;text:t("Applied methods: ","Uygulanan yöntemler: ")+(prepPane.studioSelected.methods||[]).map(function(m){return prepPane.titleFor(m)}).join(" → ")}
+                                Txt{visible:!!prepPane.studioResult.error;Layout.fillWidth:true;wrapMode:Text.Wrap;color:hues[2];text:prepPane.studioResult.error||""}
+                                GridLayout{visible:prepPane.studioResult.total!==undefined;Layout.fillWidth:true;columns:prepPane.availableWidth>700?4:2
+                                    Repeater{model:[[t("Training records","Eğitim kaydı"),prepPane.studioResult.total],
+                                                     [prepPane.studioResult.scalar_pair?t("Changed text","Değişen metin"):t("Derived / removed","Türetilen / çıkarılan"),prepPane.studioResult.scalar_pair?(prepPane.studioResult.counts||{}).changed:((prepPane.studioResult.counts||{}).derived||0)+((prepPane.studioResult.counts||{}).removed||0)],
+                                                     [t("Blank / invalid before","Önce boş / geçersiz"),prepPane.studioResult.before_missing],
+                                                     [t("Blank / invalid after","Sonra boş / geçersiz"),prepPane.studioResult.after_missing]]
+                                        delegate:Card{required property var modelData;Layout.fillWidth:true;Layout.preferredHeight:65
+                                            ColumnLayout{anchors.fill:parent;anchors.margins:8
+                                                Txt{text:modelData[0];color:muted;Layout.fillWidth:true;elide:Text.ElideRight}
+                                                Txt{text:modelData[1]===null||modelData[1]===undefined?"—":fmt(modelData[1]);font.pixelSize:20;font.bold:true;color:accent}
+                                            }
+                                        }
+                                    }
+                                }
+                                Txt{visible:!prepPane.studioResult.scalar_pair;Layout.fillWidth:true;wrapMode:Text.Wrap;color:muted;text:t("Encoded, derived and removed channels are shown as lineage, not numeric-equivalent pairs.","Kodlanmış, türetilmiş ve çıkarılmış kanallar sayısal eşdeğer çiftler olarak değil, izlenebilirlik olarak gösterilir.")}
+                                RowLayout{Layout.fillWidth:true
+                                    Action{objectName:"studioPrev";text:"‹";enabled:prepPane.studioPage>0;onClicked:prepPane.studioPage--}
+                                    Txt{text:(prepPane.studioPage+1)+" / "+Math.max(1,Math.ceil((prepPane.studioResult.filtered||0)/25))+" · "+(prepPane.studioResult.filtered||0);Layout.fillWidth:true}
+                                    Action{objectName:"studioNext";text:"›";enabled:(prepPane.studioPage+1)*25<(prepPane.studioResult.filtered||0);onClicked:prepPane.studioPage++}
+                                    Action{objectName:"studioExportPairs";text:t("Export training pairs","Eğitim çiftlerini aktar");enabled:!!prepPane.studioResult.total&&!prepPane.dirty&&!backend.prepBusy;onClicked:prepPane.feedback=backend.exportStudioComparison(prepPane.studioSelected.source_index,prepPane.studioOutputs[studioOutput.currentIndex]||"")}
+                                }
+                                RowLayout{Layout.fillWidth:true
+                                    Txt{text:"ID";Layout.preferredWidth:70;color:muted}
+                                    Txt{text:t("Before","Önce");Layout.fillWidth:true;Layout.preferredWidth:1;Layout.minimumWidth:0;color:muted}
+                                    Txt{text:t("After","Sonra");Layout.fillWidth:true;Layout.preferredWidth:1;Layout.minimumWidth:0;color:muted}
+                                    Txt{text:t("Status","Durum");Layout.preferredWidth:110;color:muted}
+                                }
+                                ScrollView{Layout.fillWidth:true;Layout.preferredHeight:Math.min(310,Math.max(35,(prepPane.studioResult.rows||[]).length*34));clip:true;contentWidth:availableWidth
+                                    ScrollBar.vertical:SlimBar{}
+                                    ColumnLayout{width:parent.width;spacing:4
+                                Repeater{model:prepPane.studioResult.rows||[]
+                                    delegate:Rectangle{required property var modelData;required property int index;Layout.fillWidth:true;implicitHeight:30;color:index%2===0?bg:panel;radius:4
+                                        RowLayout{anchors.fill:parent;anchors.margins:4
+                                            Txt{text:String(modelData[0]);Layout.preferredWidth:66;color:muted}
+                                            Txt{text:modelData[1]===""?"∅":modelData[1];Layout.fillWidth:true;Layout.preferredWidth:1;Layout.minimumWidth:0;elide:Text.ElideRight;ToolTip.visible:beforeHover.hovered;ToolTip.text:modelData[1];HoverHandler{id:beforeHover}}
+                                            Txt{text:modelData[2]===null?"—":modelData[2]===""?"∅":modelData[2];Layout.fillWidth:true;Layout.preferredWidth:1;Layout.minimumWidth:0;elide:Text.ElideRight;ToolTip.visible:afterHover.hovered;ToolTip.text:modelData[2]===null?"—":modelData[2];HoverHandler{id:afterHover}}
+                                            Txt{text:({"changed":t("Changed","Değişti"),"unchanged":t("Unchanged","Aynı"),"derived":t("Derived","Türetildi"),"removed":t("Removed","Çıkarıldı")})[modelData[3]]||modelData[3];Layout.preferredWidth:106;color:modelData[3]==="unchanged"?muted:accent;elide:Text.ElideRight}
+                                        }
+                                    }
+                                }
+                                    }
+                                }
+                                Txt{visible:!!prepPane.studioResult.histogram;Layout.fillWidth:true;wrapMode:Text.Wrap;color:muted;text:t("Finite matched numeric pairs: ","Sonlu eşleşen sayısal çiftler: ")+(prepPane.studioResult.numeric_pairs||0)+t(" · shared bin boundaries; original and transformed units may differ."," · ortak histogram sınırları; ham ve dönüşmüş birimler farklı olabilir.")}
+                                GridLayout{visible:!!prepPane.studioResult.histogram;Layout.fillWidth:true;columns:prepPane.availableWidth>700?2:1
+                                    property var hist:prepPane.studioResult.histogram||{}
+                                    property real ymax:Math.max.apply(null,[1].concat(hist.before||[],hist.after||[]))
+                                    id:studioHist
+                                    Plot{objectName:"studioHistogramBefore";sourceChannel:"prep";heading:t("Training pairs · before","Eğitim çiftleri · önce");kind:"category";sharedYMax:studioHist.ymax;points:(studioHist.hist.before||[]).map(function(n,i){return [Number(studioHist.hist.edges[i]).toPrecision(4),n]})}
+                                    Plot{objectName:"studioHistogramAfter";sourceChannel:"prep";heading:t("Training pairs · after","Eğitim çiftleri · sonra");kind:"category";sharedYMax:studioHist.ymax;points:(studioHist.hist.after||[]).map(function(n,i){return [Number(studioHist.hist.edges[i]).toPrecision(4),n]})}
+                                }
+                                Plot{objectName:"studioPairScatter";visible:(prepPane.studioResult.scatter||[]).length>0;sourceChannel:"prep";heading:t("Paired values","Eşleştirilmiş değerler");subtitle:t("Deterministic sample, up to 500 finite training pairs","Deterministik örnek, en çok 500 sonlu eğitim çifti");kind:"scatter";points:prepPane.studioResult.scatter||[];xLabel:t("Before","Önce");yLabel:t("After","Sonra")}
                             }
                         }
                         Card{visible:prepPane.tab===2&&!!prepPane.summary.temporal_audit;Layout.fillWidth:true;implicitHeight:temporalPanel.implicitHeight+24
@@ -1729,6 +1879,14 @@ ApplicationWindow {
                                 Repeater{model:prepPane.summary.leakage_flags||[]
                                     delegate:Txt{required property var modelData;Layout.fillWidth:true;wrapMode:Text.Wrap;color:hues[2];text:modelData.column+" · "+(modelData.kind==="exact_target_copy"?t("Exact target copy","Hedefin birebir kopyası"):t("Unique values: review identifier/proxy","Tekil değerler: kimlik/vekil kontrolü"))}
                                 }
+                                Txt{text:t("Source → output lineage","Kaynak → çıktı izlenebilirliği");font.bold:true;color:accent}
+                                Repeater{model:prepPane.summary.source_output_lineage||[]
+                                    delegate:RowLayout{required property var modelData;Layout.fillWidth:true
+                                        Txt{text:modelData.source;Layout.preferredWidth:160;wrapMode:Text.Wrap;font.bold:true}
+                                        Txt{text:(modelData.primary_outputs||[]).concat(modelData.derived_outputs||[]).join(" · ")||t("Removed","Çıkarıldı");Layout.fillWidth:true;wrapMode:Text.Wrap;color:muted}
+                                        Txt{text:({target:t("Target","Hedef"),group:t("Group","Grup"),timestamp:t("Timestamp","Zaman"),identifier:t("Identifier","Kimlik"),excluded:t("Excluded","Hariç"),predictor:t("Predictor","Girdi")})[modelData.role]||modelData.role;Layout.preferredWidth:105;wrapMode:Text.Wrap;color:accent}
+                                    }
+                                }
                                 Txt{text:t("Detailed imputation / encoding diagnostics","Ayrıntılı doldurma / kodlama tanıları");font.bold:true;color:accent}
                                 Repeater{model:prepPane.dirty?[]:((prepPane.summary.imputation_policies||{})[prepPane.workflowMode]||{}).suggestions||[]
                                     delegate:Txt{required property var modelData;Layout.fillWidth:true;wrapMode:Text.Wrap;text:modelData.column+" · "+prepPane.titleFor(modelData.method)+" · "+modelData.missing+" · "+t("Review only","Yalnız inceleme")}
@@ -1792,7 +1950,7 @@ ApplicationWindow {
                 property var filtered: discovery.filter(function(m){return (familyFilter.currentIndex===0 || m.family===(familyFilter.currentIndex===1?"classical":"deep")) && m.label.toLowerCase().indexOf(modelSearch.text.trim().toLowerCase())>=0})
                 property var selectedSpec: filtered[algorithm.currentIndex] || null
                 readonly property bool sequenceSelected: !!selectedSpec&&selectedSpec.protocol==="sequence"
-                onSequenceSelectedChanged: if(sequenceSelected&&showMultiTarget)showMultiTarget.checked=false
+                onSequenceSelectedChanged: if(!win.localeSwitching&&sequenceSelected&&showMultiTarget)showMultiTarget.checked=false
                 property bool allSingleMetrics: true
                 property var singleMetrics: []
                 readonly property var singleMetricChoices: sequenceSelected?(taskKey==="regression"?["MAE","RMSE"]:["Accuracy"]):backend.comparisonMetrics(taskKey).filter(function(k){return k!=="fit_ms"&&k!=="predict_ms"}).concat(taskKey==="regression"?["Adjusted R²","Huber (δ=1)","Pinball Loss"]:["PR-AUC (trapezoid)","Cohen's Kappa","Brier Score"])
@@ -1806,8 +1964,8 @@ ApplicationWindow {
                 property string modelKey: selectedSpec && selectedSpec.protocol==="tabular" ? selectedSpec.key : ""
                 property var fields: modelKey ? selectedSpec.parameters : []
                 property var values: ({})
-                onModelKeyChanged: values=({})
-                onTaskKeyChanged: { values=({}); comparisonModels=[]; comparisonMetrics=[]; comparisonParams=({});allSingleMetrics=true;singleMetrics=[] }
+                onModelKeyChanged: if(!win.localeSwitching)values=({})
+                onTaskKeyChanged: if(!win.localeSwitching){ values=({}); comparisonModels=[]; comparisonMetrics=[]; comparisonParams=({});allSingleMetrics=true;singleMetrics=[] }
                 property var comparisonModels: []
                 property var comparisonMetrics: []
                 property var comparisonParams: ({})
@@ -1845,7 +2003,7 @@ ApplicationWindow {
                 readonly property string runSignature: JSON.stringify([win.p.sha256||"",taskKey,modelKey,fields.map(function(f){return [f.key,valueFor(f)]}),validationMode.currentIndex,foldCount.currentIndex,modelSeed.text,gapCount.currentIndex,featureEnabled.checked,featureDraft.text,featureApproval,imbalanceMethod.currentIndex,(imbalanceK.currentIndex+1)])
                 readonly property bool resultStale: win.workflow.model==="STALE"
                 onRunSignatureChanged: {
-                    if(testConfirm)testConfirm.checked=false
+                    if(testConfirm&&!win.localeSwitching)testConfirm.checked=false
                     win.syncWorkflow("model",runSignature)
                 }
                 readonly property var imbalanceKeys: ["none","random_over","random_under","smote","smotenc","adasyn","class_weight"]
@@ -2404,10 +2562,10 @@ ApplicationWindow {
                         }
                     }
                     Item { Layout.fillHeight: true }
-                    Txt { text: "HF06-G10-CANDIDATE · AURORA"; color: muted; font.pixelSize: 12 }
+                    Txt { text: "HF06-G11-CANDIDATE · AURORA"; color: muted; font.pixelSize: 12 }
                 }
             }
         }
-        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 30; color: panel; Txt { anchors.verticalCenter: parent.verticalCenter; x: 14; text: "●  X-Trust PREMIUM  /  HF06-G10-CANDIDATE  /  CPU "+(telemetry.cpu===undefined?"—":telemetry.cpu+"%")+"   RAM "+(telemetry.ram===undefined?"—":telemetry.ram+"%")+"   APP "+(telemetry.app===undefined?"—":telemetry.app+" MiB"); color: muted; font.pixelSize: 12 } }
+        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 30; color: panel; Txt { anchors.verticalCenter: parent.verticalCenter; x: 14; text: "●  X-Trust PREMIUM  /  HF06-G11-CANDIDATE  /  CPU "+(telemetry.cpu===undefined?"—":telemetry.cpu+"%")+"   RAM "+(telemetry.ram===undefined?"—":telemetry.ram+"%")+"   APP "+(telemetry.app===undefined?"—":telemetry.app+" MiB"); color: muted; font.pixelSize: 12 } }
     }
 }
