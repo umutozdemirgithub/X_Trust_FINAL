@@ -25,7 +25,17 @@ def audit_leakage(records, prepared, protocol=None):
                 raise ValueError('Mismatch')
         except (ValueError, TypeError, KeyError, AttributeError):
             flag('protocol_mismatch')
-    if m.get('fit_scope') != 'train_only' or m.get('retrospective_future_values'):
+    from xtrust.science.temporal_preprocessing import TEMPORAL
+    from xtrust.science.preprocessing import ORDERED
+    temporal=[s for s in m.get("steps",[]) if s.get("method") in TEMPORAL]
+    causal_scope=(m.get("fit_scope")=="train_fit_and_partition_local_ordered"
+                  and m.get("split_mode")=="chronological" and bool(temporal)
+                  and not any(s["method"] in ORDERED for s in m["pipeline_spec"])
+                  and len(temporal)==sum(s["method"] in TEMPORAL for s in m["pipeline_spec"])
+                  and all(s.get("history_scope")=="partition_and_group_local"
+                          and s.get("future_values") is False and s.get("cross_partition") is False
+                          and s.get("fit_scope")=="causal_partition_local" for s in temporal))
+    if (m.get('fit_scope') != 'train_only' and not causal_scope) or m.get('retrospective_future_values'):
         flag('unsafe_preprocessing_scope')
     target = columns.index(m['target'])
     protected = set(m.get('excluded_features') or []) | {m.get(k) for k in ('target','group_column','timestamp_column','identifier_column')}

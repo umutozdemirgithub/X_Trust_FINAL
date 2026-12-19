@@ -4,22 +4,22 @@ from .cnn_inspection import inspect_network
 from .torch_cnn import TorchCNN, ordered_windows, purged_split
 
 
-def evaluate_cnn(x, y, *, task, length, horizon=1, boundaries, segments=None, seed=42, params=None):
+def evaluate_cnn(x, y, *, task, length, horizon=1, boundaries, segments=None, seed=42, params=None, window_stride=1, embargo=0):
     """Each (inner, outer, end) triple defines disjoint raw-row partitions.
 
     Outer test labels are never passed to fit. Returns predictions and raw target
     indices for comparison with other models on exactly the same samples.
     """
-    w,t,m=ordered_windows(x,y,length=length,horizon=horizon,segments=segments)
+    w,t,m=ordered_windows(x,y,length=length,horizon=horizon,segments=segments,window_stride=window_stride)
     results=[]; previous_end=0
     for inner,outer,end in boundaries:
         if not (0<inner<outer<end<=len(x)) or outer<previous_end:
             raise ValueError('Invalid or overlapping outer test boundaries')
         fit=np.flatnonzero(m.max(axis=1)<outer)
-        test=np.flatnonzero((m.min(axis=1)>=outer)&(m.max(axis=1)<end))
+        test=np.flatnonzero((m.min(axis=1)>=outer+embargo)&(m.max(axis=1)<end))
         if not len(test): raise ValueError('No outer test windows')
-        a,b=purged_split(m[fit],inner)
-        model=TorchCNN(task,seed,**(params or {})).fit(w[fit],t[fit],memberships=m[fit],boundary=inner)
+        a,b=purged_split(m[fit],inner,embargo)
+        model=TorchCNN(task,seed,**(params or {})).fit(w[fit],t[fit],memberships=m[fit],boundary=inner,embargo=embargo)
         pred=model.predict(w[test]); truth=t[test]
         if task=='classification':
             if not np.isin(truth,model.classes_).all(): raise ValueError('Unseen outer test class')

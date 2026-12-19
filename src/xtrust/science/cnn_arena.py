@@ -5,7 +5,7 @@ from .torch_dnn import TorchDNN
 from .cnn_validation import evaluate_cnn
 
 
-def evaluate_arena(x, y, *, task, length, boundaries, horizon=1, segments=None, seed=42, params=None):
+def evaluate_arena(x, y, *, task, length, boundaries, horizon=1, segments=None, seed=42, params=None, window_stride=1, embargo=0):
     from sklearn.linear_model import Ridge, LogisticRegression
     from sklearn.ensemble import RandomForestRegressor, RandomForestClassifier
     from sklearn.pipeline import make_pipeline
@@ -13,14 +13,14 @@ def evaluate_arena(x, y, *, task, length, boundaries, horizon=1, segments=None, 
     from sklearn.metrics import accuracy_score, mean_absolute_error, mean_squared_error
     boundaries = list(boundaries)
     folds = evaluate_cnn(x, y, task=task, length=length, boundaries=boundaries,
-                         horizon=horizon, segments=segments, seed=seed, params=params)
-    w, t, m = ordered_windows(x, y, length=length, horizon=horizon, segments=segments)
+                         horizon=horizon, segments=segments, seed=seed, params=params, window_stride=window_stride, embargo=embargo)
+    w, t, m = ordered_windows(x, y, length=length, horizon=horizon, segments=segments, window_stride=window_stride)
     flat = w.reshape(len(w), -1)
     result = []
     for f, (inner, outer, end) in zip(folds, boundaries):
         train = np.flatnonzero(m.max(axis=1) < inner)
-        valid = np.flatnonzero((m.min(axis=1) >= inner) & (m.max(axis=1) < outer))
-        test = np.flatnonzero((m.min(axis=1) >= outer) & (m.max(axis=1) < end))
+        valid = np.flatnonzero((m.min(axis=1) >= inner+embargo) & (m.max(axis=1) < outer))
+        test = np.flatnonzero((m.min(axis=1) >= outer+embargo) & (m.max(axis=1) < end))
         np.testing.assert_array_equal(m[test,-1], f['target_indices'])
         classification = task == 'classification'
         linear = LogisticRegression(max_iter=1000, random_state=seed) if classification else Ridge()
@@ -33,4 +33,4 @@ def evaluate_arena(x, y, *, task, length, boundaries, horizon=1, segments=None, 
             model.fit(flat[train],t[train]); predictions[name]=model.predict(flat[test])
         metrics = {name: ({'accuracy':float(accuracy_score(t[test],p))} if classification else {'mae':float(mean_absolute_error(t[test],p)), 'rmse':float(np.sqrt(mean_squared_error(t[test],p)))}) for name,p in predictions.items()}
         result.append(dict(target_indices=m[test,-1], truth=t[test], predictions=predictions, metrics=metrics))
-    return dict(manifest=dict(task=task,seed=seed,length=length,horizon=horizon,boundaries=boundaries,baseline='flattened identical windows',models=['cnn','dnn','linear','random_forest'],cnn_params=params or {},dnn_width=16,forest_trees=50),folds=result)
+    return dict(manifest=dict(task=task,seed=seed,length=length,horizon=horizon,window_stride=window_stride,embargo=embargo,boundaries=boundaries,baseline='flattened identical windows',models=['cnn','dnn','linear','random_forest'],cnn_params=params or {},dnn_width=16,forest_trees=50),folds=result)

@@ -49,8 +49,9 @@ def _strings(x,limit=256):
 
 def from_prepared(prepared):
     m=prepared.manifest
-    if any(s["method"] in ORDERED for s in m["steps"]):
-        raise ValueError("Ordered fill cannot be exported as a stateless fitted pipeline")
+    from xtrust.science.temporal_preprocessing import TEMPORAL
+    if any(s["method"] in (ORDERED | TEMPORAL) for s in m["steps"]):
+        raise ValueError("Ordered or temporal transformations cannot be exported as a stateless fitted pipeline")
     steps=[]
     for i,(spec,learned) in enumerate(zip(m["pipeline_spec"],m["steps"])):
         method=spec["method"]; item={"column":m["source_columns"][spec["column"]],"method":method}

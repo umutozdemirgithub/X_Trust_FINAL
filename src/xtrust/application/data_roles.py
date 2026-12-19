@@ -117,7 +117,7 @@ class DataRoleRegistry:
         if not required <= removed or not set(roles.features) - removed:
             raise ValueError('Preprocessing predictors conflict with central data roles')
         for step in steps:
-            if step['method'] != 'drop' and step['column'] not in roles.features:
+            if step['method'] != 'drop' and step['column'] not in roles.features and not (step['method']=='ts_cyclic' and step['column']==roles.timestamp and mode=='chronological'):
                 raise ValueError('Transformation targets a protected role')
             if step['method'] in ('knn', 'iterative') and not set(step.get('predictors', [step.get('predictor')])) <= set(roles.features):
                 raise ValueError('Imputation predictors conflict with central data roles')

@@ -32,7 +32,7 @@ from xtrust.application.dashboard import dashboard, report_text
 from xtrust.application.model_training import run_selected_experiment, overview, export_experiment, report_text as model_report, model_specs
 from xtrust.application.pipeline_registry import PipelineRegistry
 from xtrust.application.locked_protocol import LockedProtocol, ProtocolRegistry, training_plan, save_protocol
-from xtrust.application.preprocessing import prepare, preview as prep_preview, export_bundle, save_plan, load_plan, save_fitted, transform_to_csv, plan_validation, export_validation
+from xtrust.application.preprocessing import prepare, preview as prep_preview, export_bundle, save_plan, load_plan, save_fitted, transform_to_csv, plan_validation, export_validation, temporal_resample_preview, export_temporal_sorted
 
 
 class ScienceThread(QThread):
@@ -527,6 +527,27 @@ class Bridge(QObject):
         current=prep_preview(self.prep_result,partition,page)
         return {"columns":self.data["columns"],"total":current["total"],
                 "rows":[[r[0],*[v[:512] for v in self.explorer.records[r[0]-1]]] for r in current["rows"]]}
+
+    @Slot(int,int,str,result="QVariantMap")
+    def temporalResamplePreview(self, feature, interval, reducer):
+        if not self.prep_result or not self.workflow.current("prep") or self._any_busy():
+            return {"error":"Current chronological pipeline required"}
+        try:
+            result=temporal_resample_preview(self.explorer.records,self.prep_result,feature,interval,reducer)
+            result["rows"]=result["rows"][:50]
+            return result
+        except (ValueError,TypeError,OverflowError) as exc:
+            return {"error":str(exc)}
+
+    @Slot(int,int,result=str)
+    def exportTemporalSorted(self,timestamp,group):
+        if self.explorer is None or self._any_busy():return ""
+        path,_=QFileDialog.getSaveFileName(None,"Chronological CSV / Kronolojik CSV","XTRUST_CHRONOLOGICAL.csv","CSV (*.csv)")
+        if not path:return ""
+        try:
+            count=export_temporal_sorted(self.explorer.records,self.data["columns"],timestamp,group,Path(path))
+            return f"CSV saved / kaydedildi: {count}"
+        except (OSError,ValueError,TypeError) as exc:return str(exc)
 
     @Slot(bool,result=bool)
     def copyPrepManifest(self, turkish):
@@ -1038,7 +1059,7 @@ def main():
         def check_startup():
             required = ("preprocessingPane", "modelPane", "cnnTrainingPane")
             ok = (root.property("visible") and root.property("workflowReady")
-                  and "HF06-G08-CANDIDATE" in root.property("title")
+                  and "HF06-G09-CANDIDATE" in root.property("title")
                   and all(root.findChild(QObject, name) is not None for name in required)
                   and set(bridge.workflowStatus.values()) == {"NOT_RUN"})
             app.exit(0 if ok else 2)

@@ -3,30 +3,40 @@ import numpy as np
 from .torch_dnn import TorchDNN
 
 
-def ordered_windows(x, y, *, length, horizon=1, segments=None):
+def ordered_windows(x, y, *, length, horizon=1, segments=None, window_stride=1):
     """Return (windows, targets, raw row memberships); horizon >= 1."""
     x, y = np.asarray(x), np.asarray(y)
-    if x.ndim != 2 or len(x) != len(y) or length < 2 or horizon < 1:
+    if (x.ndim != 2 or y.ndim != 1 or len(x) != len(y) or x.shape[1]==0 or not np.isfinite(x).all()
+            or type(length) is not int or type(horizon) is not int or type(window_stride) is not int
+            or not 2<=length<=256 or not 1<=horizon<=256 or not 1<=window_stride<=256):
         raise ValueError('Invalid ordered sequence configuration')
     segments = np.zeros(len(x), dtype=int) if segments is None else np.asarray(segments)
     if segments.shape != (len(x),):
         raise ValueError('Invalid segments')
+    if len(x)>50000 or any(v is None or not str(v).strip() for v in segments):
+        raise ValueError("Invalid segment values or row budget")
     windows, targets, memberships = [], [], []
+    # Independent stride origin in each contiguous block. Reappearing groups do
+    # not connect across other groups; the full horizon is also included.
+    block_start=0
     for start in range(len(x)-length-horizon+1):
+        if start and segments[start]!=segments[start-1]:block_start=start
+        if (start-block_start)%window_stride:continue
         end = start+length+horizon-1
         if not np.all(segments[start:end+1] == segments[start]):
             continue
+        if (len(windows)+1)*(length*x.shape[1]+length+horizon)>5_000_000:raise ValueError("Window tensor budget exceeded")
         windows.append(x[start:start+length]); targets.append(y[end]); memberships.append(np.arange(start,end+1))
     if not windows: raise ValueError('No valid windows')
     return np.asarray(windows), np.asarray(targets), np.asarray(memberships)
 
 
-def purged_split(memberships, boundary):
+def purged_split(memberships, boundary, embargo=0):
     """Raw-row boundary: no overlap across partitions, including target rows."""
     m = np.asarray(memberships)
-    if m.ndim != 2 or not len(m): raise ValueError('Invalid memberships')
+    if m.ndim != 2 or not len(m) or type(embargo) is not int or not 0<=embargo<=1000 or type(boundary) is not int or boundary<1: raise ValueError('Invalid memberships or embargo')
     train = np.flatnonzero(m.max(axis=1) < boundary)
-    valid = np.flatnonzero(m.min(axis=1) >= boundary)
+    valid = np.flatnonzero(m.min(axis=1) >= boundary+embargo)
     if not len(train) or not len(valid): raise ValueError('Insufficient disjoint windows')
     return train, valid
 
@@ -61,13 +71,13 @@ def build_network(channels, length, outputs, params):
 
 class TorchCNN(TorchDNN):
     """CPU prototype with explicit [sample,time,channel] input and purged validation."""
-    def fit(self, x, y, *, memberships, boundary):
+    def fit(self, x, y, *, memberships, boundary, embargo=0):
         import torch
         from torch import nn
         x=np.asarray(x,dtype=np.float32); y=np.asarray(y)
         if x.ndim!=3 or len(x)!=len(y) or len(x)!=len(memberships) or not np.isfinite(x).all():
             raise ValueError('Expected finite ordered 3D windows')
-        train, valid=purged_split(memberships,boundary)
+        train, valid=purged_split(memberships,boundary,embargo)
         self.internal_train_indices_,self.internal_validation_indices_=train,valid
         self.mean_=x[train].mean(axis=(0,1)); self.scale_=x[train].std(axis=(0,1)); self.scale_[self.scale_==0]=1
         self.device_='cpu'; self.input_shape_=x.shape[1:]

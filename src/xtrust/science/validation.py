@@ -18,7 +18,7 @@ def timestamp_values(records,index):
         if aware is not None and flag!=aware:raise ValueError("Mixed timezone-aware and naive timestamps")
         aware=flag
         if flag:t=t.astimezone(timezone.utc)
-        if times and t<=times[-1]:raise ValueError("Timestamps must strictly increase in current source order; duplicate/reversed timestamps rejected")
+        if times and t<=times[-1]:raise ValueError("Timestamps must strictly increase (strictly increasing order required); duplicate/reversed timestamps rejected")
         times.append(t)
     return times
 
@@ -45,6 +45,9 @@ def related_groups(rows,features,group):
 
 def plan_validation(records,prepared,mode,k,seed,timestamp=-1,gap=0, *, repeats=3, window=None):
     """Only original outer train row IDs; fold-specific preprocessing must later be refitted."""
+    from xtrust.science.temporal_preprocessing import TEMPORAL
+    if any(s["method"] in TEMPORAL for s in prepared.manifest.get("pipeline_spec",[])) and mode not in ("walk","sliding"):
+        raise ValueError("Temporal preprocessing requires walk-forward or sliding validation")
     if mode in ("stratified_group", "sliding", "nested", "monte_carlo", "loo", "repeated"):
         from xtrust.science.advanced_validation import advanced_plan
         return advanced_plan(records, prepared, mode, k, seed, timestamp, gap, repeats, window)

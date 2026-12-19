@@ -12,6 +12,8 @@ from xtrust.science.advanced_preprocessing import ADVANCED, ORDERED, fit_power, 
 
 from xtrust.science.iterative_imputation import fit_iterative, numeric_rows, apply_iterative
 
+from xtrust.science.temporal_preprocessing import TEMPORAL, normalize_temporal, apply_temporal, frequency_audit
+
 PARTS = ("train", "validation", "test")
 from xtrust.science.outlier_clipping import fit_clipping
 from xtrust.science.robust_scaling import fit_robust_scale
@@ -29,7 +31,7 @@ from xtrust.science.target_encoding import cross_fit_target
 from xtrust.science.category_guard import fit_category_guard
 
 METHODS = {"target_encoding","frequency", "count", "quantile_uniform", "quantile_gaussian", "advanced_boxcox", "advanced_yeojohnson", "advanced_standard", "advanced_minmax", "maxabs", "winsorize", "clip_mad", "clip_zscore", "robust_mad", "robust_iqr", "mean", "median", "mode", "constant", "missing_indicator", "iterative", "standard", "minmax", "robust", "clip_iqr",
-           "clip_z", "log1p", "ordinal", "onehot", "drop"} | ADVANCED
+           "clip_z", "log1p", "ordinal", "onehot", "drop"} | ADVANCED | TEMPORAL
 MAX_CELLS = 2_000_000
 MAX_COLUMNS = 256
 
@@ -170,8 +172,20 @@ def prepare(records, columns, fingerprint, target, group, mode, train_pct, val_p
             terminal.add(j)
         if method in ORDERED and mode not in ("ordered","chronological"):
             raise ValueError("Ordered fill requires ordered split and chronological input")
-        if j==timestamp and method!="drop":raise ValueError("Timestamp may only be dropped")
+        if j==timestamp and method not in ("drop","ts_cyclic"):raise ValueError("Timestamp may only be dropped or calendar encoded")
+        if method in TEMPORAL:
+            if mode!="chronological" or timestamp in terminal or group in terminal:
+                raise ValueError("Temporal steps require verified chronological split and retained time/group roles")
+            if method=="ts_cyclic" and j!=timestamp or method!="ts_cyclic" and j in (timestamp,group):
+                raise ValueError("Invalid temporal feature role")
+            if any(s["column"]==j and s["method"] not in TEMPORAL for s in normalized):
+                raise ValueError("Temporal operations must precede fitted transformations on their source feature")
+            if any(s["method"] in ("bfill","interpolate") for s in normalized):
+                raise ValueError("Retrospective operations cannot precede causal transformations")
+        if method in ("bfill","interpolate") and any(s["method"] in TEMPORAL for s in normalized):
+            raise ValueError("Retrospective operations cannot be combined with causal temporal transformations")
         spec={"column":j,"method":method}
+        if method in TEMPORAL:spec=normalize_temporal({**step,"column":j})
         if method in ("onehot","ordinal","frequency","count","target_encoding") and j in (group,timestamp):raise ValueError("Protected role")
         if method in ("onehot","ordinal","frequency","count","target_encoding"):
             policy=step.get("unknown_policy","fallback")
@@ -297,6 +311,18 @@ def prepare(records, columns, fingerprint, target, group, mode, train_pct, val_p
             changed,details=apply_knn(parts,pos,indices,model,_number_text)
             fit_assets[len(learned)]={**model,"predictors":[columns[v] for v in predictors]}
             fit.update(details,predictor=columns[predictors[0]],predictors=[columns[v] for v in predictors],scales=model["scales"])
+        elif method in TEMPORAL:
+            names=[]
+            if method=="ts_cyclic":
+                names=[columns[j]+"__"+step["cycle"]+"_sin",columns[j]+"__"+step["cycle"]+"_cos"]
+            elif method!="ts_causal_fill":
+                suffix=method.removeprefix("ts_")+("_"+str(step["window"]) if "window" in step else "")
+                names=[columns[j]+"__"+suffix,columns[j]+"__"+suffix+"_available"]
+            if set(names)&set(out_columns) or len(out_columns)+len(names)>MAX_COLUMNS or len(eligible)*(len(out_columns)+len(names))>MAX_CELLS:
+                raise ValueError("Temporal column collision or output budget exceeded")
+            changed,details=apply_temporal(parts,pos,index_map[timestamp][0],index_map[group][0] if group>=0 else None,step,_number_text)
+            out_columns.extend(names)
+            fit.update(details,output_columns=names,fit_scope="causal_partition_local")
         elif method in ORDERED:
             group_pos=index_map[group][0] if group>=0 and index_map[group] else None
             changed=ordered_fill(parts,pos,group_pos,method,_number_text)
@@ -486,9 +512,9 @@ def prepare(records, columns, fingerprint, target, group, mode, train_pct, val_p
               "split_mode":mode,"timestamp_column":columns[timestamp] if timestamp>=0 else None,"timestamps_verified":timestamp>=0,"seed":seed,"requested_percent":[train_pct,val_pct,100-train_pct-val_pct],
               "requested_counts":desired,"counts":{k:len(v) for k,v in parts.items()},"source_rows":len(records),
               "eligible_rows":len(eligible),"removed_exact_duplicates":removed,"deduplicate":bool(dedup),
-              "related_groups":group_count,"cross_partition_raw_groups":0,"fit_scope":"train_only" if not any(s["method"] in ORDERED for s in normalized) else "train_fit_and_partition_local_ordered",
+              "related_groups":group_count,"cross_partition_raw_groups":0,"fit_scope":"train_only" if not any(s["method"] in (ORDERED | TEMPORAL) for s in normalized) else "train_fit_and_partition_local_ordered",
               "identifier_column":columns[identifier_column] if identifier_column>=0 else None,"excluded_features":excluded,"source_columns":columns,"output_columns":out_columns,"target_output_index":target_out,
-              "missing_feature_cells":missing,"before_missing_feature_cells":before_missing,"advisor_train_only":advisor[:32],"class_counts":class_counts,"retrospective_future_values":retrospective,"fitted_exportable":not any(s["method"] in ORDERED for s in normalized),"pipeline_spec":normalized,"leakage_flags":leakage_flags[:32],"validation_advice":validation_advice,"train_distributions":distributions,"train_blank_by_feature":quality,"nonfinite_feature_tokens":nonfinite,"steps":learned,
+              "missing_feature_cells":missing,"before_missing_feature_cells":before_missing,"advisor_train_only":advisor[:32],"class_counts":class_counts,"retrospective_future_values":retrospective,"fitted_exportable":not any(s["method"] in (ORDERED | TEMPORAL) for s in normalized),"pipeline_spec":normalized,"leakage_flags":leakage_flags[:32],"validation_advice":validation_advice,"train_distributions":distributions,"train_blank_by_feature":quality,"nonfinite_feature_tokens":nonfinite,"steps":learned,
               "warnings":["Raw retained-feature and optional group isolation only; not a guarantee against all forms of leakage.",
                           "Ordered mode assumes input row order is chronological; timestamps are not verified.",
                           "Numeric transforms treat non-finite or nonnumeric cells as missing; review residual missing counts.",
@@ -518,4 +544,14 @@ def prepare(records, columns, fingerprint, target, group, mode, train_pct, val_p
                 continue
             graphics.append(dict(column=columns[j],scope="train_only",**histogram))
     manifest["encoding_graphics"]=graphics
+    if timestamp>=0:
+        times=timestamp_values(train_original,timestamp)
+        group_times={}
+        for row,t in zip(train_original,times):
+            group_times.setdefault(str(row[group]) if group>=0 else "(single)",[]).append(t)
+        manifest["temporal_audit"]={"scope":"outer_train_only","series_count":len(group_times),
+            "series":[{"group":g,**frequency_audit(v)} for g,v in list(group_times.items())[:50]],
+            "history_policy":"partition_local; no gap/holdout bridging","timestamp_verified":True,
+            "advice":"Use chronological validation; review frequency and missing grid points before selecting sample-based windows."}
+
     return Prepared(out_columns,parts,manifest,fit_assets)

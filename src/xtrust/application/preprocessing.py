@@ -62,6 +62,10 @@ def validate_plan(plan, columns):
         if not isinstance(step,dict) or type(step.get("column")) is not int or step["column"] not in range(n) or step["column"]==target or step.get("method") not in METHODS:
             raise ValueError("Invalid draft transformation")
         clean={"column":step["column"],"method":step["method"]}
+        from xtrust.science.temporal_preprocessing import TEMPORAL, normalize_temporal
+        if clean["method"] in TEMPORAL:
+            if mode!="chronological":raise ValueError("Temporal draft requires chronological split")
+            clean=normalize_temporal(step)
         if clean["method"]=="knn":
             predictor,k=step.get("predictor"),step.get("k")
             if type(predictor) is not int or predictor not in range(n) or predictor in (target,group,clean["column"]) or type(k) is not int or not 1<=k<=15:
@@ -127,3 +131,33 @@ def plan_validation(records, prepared, mode, k, seed, timestamp=-1, gap=0, **opt
     plan["split_id"] = locked.split_id
     plan["validation_id"] = locked.with_validation(plan).validation_id
     return plan
+
+
+def temporal_resample_preview(records, prepared, feature, interval, reducer):
+    """Feature-only raw outer-train bins; no implicit change to approved data."""
+    from xtrust.science.temporal_preprocessing import causal_resample
+    m=prepared.manifest
+    if m["split_mode"]!="chronological":raise ValueError("Verified chronological split required")
+    cols=m["source_columns"]
+    if type(feature) is not int or not 0<=feature<len(cols):raise ValueError("Invalid feature")
+    if feature in m["excluded_features"] or cols[feature] in (m["target"],m["group_column"],m["timestamp_column"],m["identifier_column"]) or any(s["column"]==feature and s["method"]=="drop" for s in m["pipeline_spec"]):
+        raise ValueError("Choose a retained predictor, not a protected role")
+    ids=[i for i,_ in prepared.partitions["train"]]
+    result=causal_resample([records[i-1] for i in ids],cols.index(m["timestamp_column"]),[feature],
+                           interval_seconds=interval,group=cols.index(m["group_column"]) if m["group_column"] else -1,reducer=reducer)
+    for row in result["rows"]:row["source_ids"]=[ids[i-1] for i in row["source_ids"]]
+    result.update(scope="outer_train_raw_only",feature=cols[feature],source_sha256=m["source_sha256"],total=len(result["rows"]))
+    return result
+
+
+def export_temporal_sorted(records, columns, timestamp, group, path):
+    from xtrust.science.temporal_preprocessing import sorted_records
+    ordered=sorted_records(records,timestamp,group)
+    if path.suffix.lower()!=".csv":raise ValueError("CSV extension required")
+    with path.open("x",encoding="utf-8-sig",newline="") as stream:
+        try:
+            writer=csv.writer(stream);writer.writerow(columns)
+            writer.writerows(row for _,row in ordered)
+        except Exception:
+            stream.close();path.unlink(missing_ok=True);raise
+    return len(ordered)

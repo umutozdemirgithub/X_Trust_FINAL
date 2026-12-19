@@ -1,5 +1,4 @@
 """Strict raw CSV adapter for chronological CNN experiments."""
-from datetime import datetime
 import hashlib
 import json
 import platform
@@ -56,14 +55,15 @@ def run_csv_sequence(records, columns, task, target, features, time, group, valu
         raise ValueError('Invalid task or group role')
     validate_sequence_roles(target, features, time, group, len(columns))
     rows = list(records)
-    stamps = [datetime.fromisoformat(r[time].replace('Z', '+00:00')) for r in rows]
-    if any(a >= b for a,b in zip(stamps, stamps[1:])):
-        raise ValueError('Timestamps must be strictly increasing in source order')
+    from xtrust.science.validation import timestamp_values, key
+    from xtrust.science.temporal_preprocessing import frequency_audit
+    stamps=timestamp_values(rows,time)
+    if group>=0 and any(not r[group].strip() for r in rows):raise ValueError("Blank sequence group")
     x = np.asarray([[float(r[i]) for i in features] for r in rows])
     y = np.asarray([float(r[target]) if task == 'regression' else r[target] for r in rows])
     if not np.isfinite(x).all() or (task == 'regression' and not np.isfinite(y).all()) or any(not r[target].strip() for r in rows):
         raise ValueError('Missing or nonfinite data is not supported')
-    segments = [r[group] for r in rows] if group >= 0 else None
+    segments = [str(key(r[group])) for r in rows] if group >= 0 else None
     n = len(rows)
     boundaries = [(n*train_pct//100,n*(train_pct+val_pct)//100,n)]
     if arena:
@@ -71,9 +71,13 @@ def run_csv_sequence(records, columns, task, target, features, time, group, valu
     else:
         result = run_sequence(x,y,task=task,values=values,boundaries=boundaries,segments=segments,seed=seed)
     result['manifest'].update(target=columns[target],features=[columns[i] for i in features],timestamp=columns[time],group=columns[group] if group>=0 else None,split=f'{train_pct}/{val_pct}/{100-train_pct-val_pct} raw rows')
+    train_series={}
+    for i,t in enumerate(stamps[:boundaries[0][0]]):
+        train_series.setdefault(segments[i] if segments is not None else "(single)",[]).append(t)
     result['manifest'].update(schema_version=1, device='cpu', validation='purged_chronological',
         input_sha256=hashlib.sha256(json.dumps([list(columns), rows], ensure_ascii=False, separators=(',', ':')).encode('utf-8')).hexdigest(),
         raw_row_count=n, configuration=sequence_config(task, values),
         runtime=dict(python=platform.python_version(), numpy=version('numpy'), torch=version('torch'), sklearn=version('scikit-learn')),
-        evaluation='fixed chronological holdout', target_index_base=0)
+        evaluation='fixed chronological holdout', target_index_base=0,
+        cadence_train_only=frequency_audit(stamps[:boundaries[0][0]]), cadence_by_series_train_only=[dict(group=g,**frequency_audit(v)) for g,v in list(train_series.items())[:50]], horizon_basis='observations_not_elapsed_time')
     return result

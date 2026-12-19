@@ -13,3 +13,7 @@ HF05 is a Windows acceptance candidate, not a frozen checkpoint. Source-side che
 G07 HF09M verified baseline (HEAD 521a55b7b17ebcc9648c925f5d0dcc6fe317eb33). G08 reconstructed from that baseline; no prior G08 source was recovered.
 G08 backend and Linux offscreen QML gates passed; Windows 3.11.9/EXE and physical acceptance remain pending. See HF06_G08_DEVELOPMENT_REPORT.md and evidence/HF06_G08_*.
 Next development phase: G09 Time-Series Preprocessing, only after preserving this candidate. Do not mark HF06 physically accepted.
+
+## Current development checkpoint: HF06-G09-TIME-SERIES-CANDIDATE (2026-12-20)
+Verified parent G08 recovery candidate HEAD fdd0ba94507a4ffa5346aaa6ef4901b513673341, TREE cd5bb446baac0479a1c388b6e938bc1298db8cf7, ZIP SHA-256 69d1cbb3ccce17acb70f511099adadcbc6b0d6597dfc1441b7f5c750a0637e79.
+G09 source gates: 942 passed, 1 skipped, 4 warnings, exit 0; G09 Qt offscreen temporal + walk and G08 model + arena pass. See HF06_G09_DEVELOPMENT_REPORT.md. Physical Windows/EXE remains pending. Next G10 Automatic / Smart Guided / Expert.

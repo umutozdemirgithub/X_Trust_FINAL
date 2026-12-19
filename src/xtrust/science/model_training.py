@@ -167,6 +167,9 @@ def run_experiment(records,prepared,task,name,mode,k,seed,gap,param,protocol=Non
     if mode in ("stratified", "stratified_group") and task!="classification":raise ValueError("Stratified folds require classification")
     if m["split_mode"] in ("ordered","chronological") and mode not in ("holdout","test","walk","sliding"):
         raise ValueError("Chronological/ordered data requires holdout or verified walk-forward")
+    from xtrust.science.temporal_preprocessing import TEMPORAL
+    if any(s["method"] in TEMPORAL for s in m["pipeline_spec"]) and name=="dnn" and chosen.get("validation_fraction",0)>0:
+        raise ValueError("Temporal preprocessing with DNN internal validation is not approved")
     if any(s["method"] in ORDERED for s in m["pipeline_spec"]):
         raise ValueError("Ordered fill is not supported by this model engine; use a stateless pipeline.")
     if any(s["kind"]=="exact_target_copy" for s in m["leakage_flags"]):
@@ -319,6 +322,8 @@ def run_experiment(records,prepared,task,name,mode,k,seed,gap,param,protocol=Non
                     "fold_provenance":fit.manifest.get("fold_provenance"),
                     "pipeline_fit_sha256":digest({"steps":[{k:v for k,v in step.items() if k not in ("changed_cells_or_rows","unseen","fallback_counts")} for step in fit.manifest["steps"]],"fit_assets":fit.fit_assets}),
                     "elapsed_ms":round((time.perf_counter()-tick)*1000,2),"fit_ms":round(fit_ms,2),"predict_ms":round(predict_ms,2),"native_importance":fold_importance}
+            if any(s["method"] in TEMPORAL for s in fit.manifest["pipeline_spec"]):
+                summary["temporal_steps"]=[s for s in fit.manifest["steps"] if s["method"] in TEMPORAL]
             if imbalance_audit is not None: summary["imbalance"]=imbalance_audit
             if task=="classification": summary["class_diagnostics"]=imbalance_diagnostics(a,pred,labels)
             if name=="dnn":
