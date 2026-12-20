@@ -125,6 +125,50 @@ ApplicationWindow {
         }
     }
     function metricLabel(key) { return key === "fit_ms" ? t("Training Time (ms)","Eğitim süresi (ms)") : key === "predict_ms" ? t("Inference Time (ms)","Tahmin süresi (ms)") : key }
+    component TrainingPlot: ColumnLayout {
+        id: plot
+        property var values: []
+        property string heading: ""
+        property string axisLabel: ""
+        Txt { Layout.fillWidth: true; wrapMode: Text.Wrap; text: plot.heading; font.bold: true }
+        Txt { Layout.fillWidth: true; color: win.muted; wrapMode: Text.Wrap; text: plot.axisLabel }
+        Canvas {
+            id: graph
+            Layout.fillWidth: true; Layout.preferredHeight: 105
+            onWidthChanged: requestPaint()
+            onHeightChanged: requestPaint()
+            onPaint: {
+                var c=getContext("2d"); c.clearRect(0,0,width,height)
+                var a=plot.values||[]; if(!a.length)return
+                var lo=Math.min.apply(null,a), hi=Math.max.apply(null,a)
+                if(!isFinite(lo)||!isFinite(hi))return
+                c.strokeStyle=win.edge; c.beginPath(); c.moveTo(8,8); c.lineTo(8,height-8); c.lineTo(width-8,height-8); c.stroke()
+                c.strokeStyle=win.accent; c.lineWidth=2; c.beginPath()
+                for(var j=0;j<a.length;j++) {
+                    var x=8+(width-16)*j/Math.max(1,a.length-1)
+                    var y=height-8-(height-16)*(hi===lo?0.5:(a[j]-lo)/(hi-lo))
+                    if(j===0)c.moveTo(x,y);else c.lineTo(x,y)
+                    if(a.length===1){c.lineTo(x+1,y)}
+                } c.stroke()
+            }
+        }
+        onValuesChanged: graph.requestPaint()
+        Txt { Layout.fillWidth:true; color:win.muted; wrapMode:Text.Wrap; text:plot.values.length?win.t("Min / Max: ","Min / Maks: ")+Math.min.apply(null,plot.values).toPrecision(4)+" / "+Math.max.apply(null,plot.values).toPrecision(4):win.t("No recorded samples","Kayıtlı örnek yok") }
+    }
+    component TrainingMonitor: ColumnLayout {
+        property var ev: backend.trainingEvent
+        property var curves: backend.trainingCurves
+        property var history: backend.trainingHistory
+        Txt { Layout.fillWidth:true; wrapMode:Text.Wrap; text:win.t("Training telemetry · fold boundaries","Eğitim telemetrisi · fold sınırları");font.bold:true }
+        ProgressBar { Layout.fillWidth:true; from:0;to:100;value:parent.ev.percent===undefined?0:parent.ev.percent }
+        Txt { Layout.fillWidth:true;wrapMode:Text.Wrap;text:parent.ev.elapsed_seconds===undefined?"—":parent.ev.elapsed_seconds.toFixed(2)+" s · CPU "+parent.ev.cpu_percent.toFixed(1)+"% · RAM "+(parent.ev.rss_bytes/1048576).toFixed(1)+" MiB" }
+        TrainingPlot { Layout.fillWidth:true;heading:"CPU (%)";axisLabel:win.t("Sample index","Örnek sırası");values:parent.history.map(function(e){return e.cpu_percent}) }
+        TrainingPlot { Layout.fillWidth:true;heading:"RAM (MiB)";axisLabel:win.t("Sample index","Örnek sırası");values:parent.history.map(function(e){return e.rss_bytes/1048576}) }
+        Txt { Layout.fillWidth:true;wrapMode:Text.Wrap;text:parent.curves.fold===undefined?"—":win.t("Latest completed fold: ","Son tamamlanan fold: ")+parent.curves.candidate+" / "+parent.curves.fold }
+        TrainingPlot { Layout.fillWidth:true;heading:win.t("Training loss","Eğitim kaybı");axisLabel:parent.curves.training_loss?parent.curves.training_loss.metric||"":"";values:parent.curves.training_loss?parent.curves.training_loss.values:[] }
+        TrainingPlot { Layout.fillWidth:true;heading:win.t("Internal validation loss","İç doğrulama kaybı");values:parent.curves.validation_loss?parent.curves.validation_loss.values:[] }
+        TrainingPlot { Layout.fillWidth:true;heading:win.t("Learning rate","Öğrenme oranı");values:parent.curves.learning_rate?parent.curves.learning_rate.values:[] }
+    }
     component Txt: Text { renderType: Text.NativeRendering; color: win.ink; font.pixelSize: 14 }
     component SlimBar: ScrollBar {
         id: bar
@@ -2275,6 +2319,12 @@ ApplicationWindow {
                                     }
                                 }
                             }
+                            Action{objectName:"trainSearchWinner";Layout.fillWidth:true;text:t("Train search winner (locked CV)","Arama kazananını eğit (kilitli CV)");enabled:modelPane.searchCurrent&&!backend.prepBusy;onClicked:backend.trainSearchWinner()}
+                            Action{Layout.fillWidth:true;text:t("Cancel training","Eğitimi iptal et");enabled:backend.trainingBusy;onClicked:backend.cancelTraining()}
+                            Txt{Layout.fillWidth:true;wrapMode:Text.Wrap;text:(backend.trainingEvent.state||"NOT RUN")+" · "+(backend.trainingEvent.completed_folds||0)+" / "+(backend.trainingEvent.total_work||0)+" folds"}
+                            TrainingMonitor{Layout.fillWidth:true}
+                            Txt{Layout.fillWidth:true;wrapMode:Text.Wrap;text:backend.trainingError;color:hues[2]}
+                            Action{Layout.fillWidth:true;text:t("Export training report (JSON)","Eğitim raporunu aktar (JSON)");enabled:modelPane.searchCurrent&&!backend.prepBusy;onClicked:modelPane.searchExportMessage=backend.exportTrainingReport(win.turkish)}
                             Action{objectName:"exportSearch";Layout.fillWidth:true;text:t("Export search report (JSON)","Arama raporunu aktar (JSON)");enabled:modelPane.searchCurrent&&!backend.prepBusy;onClicked:modelPane.searchExportMessage=backend.exportSearch(win.turkish)}
                             Txt{visible:!!modelPane.searchExportMessage;Layout.fillWidth:true;wrapMode:Text.Wrap;text:modelPane.searchExportMessage}
                             Txt{Layout.fillWidth:true;wrapMode:Text.Wrap;color:muted;text:t("Completed trials are recorded in Experiments / Candidate Registry. No Arena champion is assigned automatically.","Tamamlanan denemeler Deneyler / Aday Kaydına kaydedilir. Otomatik Arena şampiyonu atanmaz.")}
@@ -2446,6 +2496,12 @@ ApplicationWindow {
                                 ScienceCombo{id:stageProtocolChoice;objectName:"stageProtocolChoice";Layout.fillWidth:true;model:[t("Approved CV","Onaylı CV"),t("Outer validation holdout","Dış doğrulama holdout")]}
                                 Txt{objectName:"modelCandidateReadiness";Layout.fillWidth:true;wrapMode:Text.Wrap;color:modelPane.stagedSelection.status==="READY"?accent:muted;text:modelPane.stagedSelection.status?modelPane.stagedSelection.status+" · "+modelPane.stagedSelection.candidate_ids.length+t(" candidates · "," aday · ")+modelPane.stagedSelection.minimum_training_rows+t(" minimum fitting rows"," minimum eğitim satırı")+" · "+modelPane.stagedSelection.mode+" · seed "+modelPane.stagedSelection.seed:t("No registered selection","Kayıtlı seçim yok")}
                                 Txt{Layout.fillWidth:true;wrapMode:Text.Wrap;color:muted;text:t("No fit or evaluation is performed here. Fold-local resource and data checks remain mandatory at training.","Burada fit veya değerlendirme yapılmaz. Eğitimde fold bazlı kaynak ve veri kontrolleri zorunludur.")}
+                                Action{objectName:"trainManualReady";Layout.fillWidth:true;text:t("Train READY candidates (locked CV)","READY adaylarını eğit (kilitli CV)");enabled:!backend.prepBusy&&!backend.busy&&!prepPane.dirty;onClicked:backend.trainManualReady(compareMode.checked)}
+                                Action{Layout.fillWidth:true;text:t("Cancel training","Eğitimi iptal et");enabled:backend.trainingBusy;onClicked:backend.cancelTraining()}
+                                Txt{Layout.fillWidth:true;wrapMode:Text.Wrap;text:(backend.trainingEvent.state||"NOT RUN")+" · "+(backend.trainingEvent.completed_folds||0)+" / "+(backend.trainingEvent.total_work||0)}
+                                TrainingMonitor{Layout.fillWidth:true}
+                            Txt{Layout.fillWidth:true;wrapMode:Text.Wrap;text:backend.trainingError;color:hues[2]}
+                                Action{Layout.fillWidth:true;text:t("Export training report (JSON)","Eğitim raporunu aktar (JSON)");enabled:!backend.prepBusy;onClicked:modelPane.selectionFeedback=backend.exportTrainingReport(win.turkish)}
                                 Action{objectName:"stageModelCandidates";Layout.fillWidth:true;text:t("Register READY candidates","READY adayları kaydet");enabled:!!modelPane.lockedSelection.validation_id&&!prepPane.dirty&&!backend.prepBusy&&!backend.busy&&!backend.scienceBusy&&(compareMode.checked?modelPane.comparisonModels.length>0&&modelPane.comparisonMetrics.length>0&&modelPane.comparisonValid():modelPane.validParameters());onClicked:modelPane.stageSelection()}
                                 Txt{visible:!!modelPane.selectionFeedback;Layout.fillWidth:true;wrapMode:Text.Wrap;color:hues[2];text:modelPane.selectionFeedback}
                             }
@@ -2457,6 +2513,15 @@ ApplicationWindow {
                     Card{objectName:"trainingControls";visible:modelPane.tab===1&&(!modelPane.sequenceSelected||compareMode.checked);Layout.fillWidth:true;implicitHeight:trainCfg.implicitHeight+26
                         ColumnLayout{id:trainCfg;anchors.fill:parent;anchors.margins:13;spacing:9
                             Txt{text:t("Training configuration","Eğitim yapılandırması");font.bold:true;font.pixelSize:18}
+                            ColumnLayout{Layout.fillWidth:true;visible:backend.finalCandidates.length>0
+                                Txt{text:t("Final model artifact (outer train only)","Final model paketi (yalnızca dış eğitim)");font.bold:true}
+                                ScienceCombo{id:finalCandidateChoice;Layout.fillWidth:true;model:backend.finalCandidates}
+                                ThemeCheck{id:finalPrivacyConsent;checked:false;text:t("Allow export of sensitive training-derived data","Eğitimden türetilen hassas verilerin aktarımına izin ver")}
+                                Action{Layout.fillWidth:true;text:t("Refit and save model bundle","Final modeli eğit ve paketi kaydet");enabled:!backend.prepBusy&&finalCandidateChoice.currentIndex>=0;onClicked:backend.saveFinalBundle(finalCandidateChoice.currentIndex,finalPrivacyConsent.checked,win.turkish)}
+                                Action{Layout.fillWidth:true;text:t("Load model and predict CSV","Model yükle ve CSV tahmini yap");enabled:!backend.prepBusy;onClicked:backend.predictModelCsv(win.turkish)}
+                                Txt{Layout.fillWidth:true;wrapMode:Text.Wrap;text:backend.trainingError}
+                            }
+
                             Txt{visible:!!modelPane.stagedSelection.status;Layout.fillWidth:true;wrapMode:Text.Wrap;color:muted;text:modelPane.stagedSelection.status==="READY"?t("READY selection · exact request reused; edits require fresh preflight.","READY seçim · aynı istek kullanılır; düzenlemeler yeni ön kontrol gerektirir."):t("Previous selection is stale.","Önceki seçim güncel değil.")}
                             Txt{Layout.fillWidth:true;wrapMode:Text.Wrap;text:compareMode.checked?t("Selected models: ","Seçili modeller: ")+modelPane.comparisonModels.map(function(k){var m=modelPane.catalog.find(function(v){return v.key===k});return m?m.label:k}).join(", "):t("Selected model: ","Seçili model: ")+(modelPane.selectedSpec?modelPane.selectedSpec.label:"—")}
                             GridLayout{Layout.fillWidth:true;columns:modelPane.availableWidth>700?2:1;columnSpacing:12

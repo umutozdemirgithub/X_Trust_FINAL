@@ -336,6 +336,7 @@ def run_experiment(records,prepared,task,name,mode,k,seed,gap,param,protocol=Non
                 summary["internal_validation"]={"scope":"inner_train_only_preprocessing","chronological":chronological,"train_ids":[tr[i] for i in model.internal_train_indices_],"validation_ids":[tr[i] for i in model.internal_validation_indices_],"best_epoch":getattr(model,"best_epoch_",None),"hidden_widths":model.hidden_widths_}
                 summary["validation_loss"]={"values":model.validation_loss_curve_}
                 summary["learning_rate"]={"values":model.learning_rate_curve_}
+                summary["training_control"]={"epochs_completed":len(model.loss_curve_),"epoch_budget":model.params["epochs"],"best_epoch":getattr(model,"best_epoch_",None),"early_stopped":len(model.loss_curve_)<model.params["epochs"]}
             if name=="mlp":
                 summary["training_loss"]={"metric":"Training objective (sklearn MLP)","values":[float(v) for v in model.loss_curve_]}
             if name in BOOSTING:

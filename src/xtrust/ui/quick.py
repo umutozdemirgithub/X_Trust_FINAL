@@ -23,6 +23,9 @@ from xtrust.application.scientific_audit import audit_receipt, export_receipt, a
 from xtrust.application.unified_catalog import unified_specs
 from xtrust.application.model_selection import ManualSelection, preflight as selection_preflight, locked_selection_protocol, catalog_metadata
 from xtrust.application.model_search import prepare_search, run_search, preset as search_preset, objectives as search_objectives, export_search, SearchCancelled
+from xtrust.application.training_studio import prepare_search_handoff, run_search_handoff, prepare_manual_handoff, begin_manual_handoff, finish_manual_handoff, fail_manual_handoff, run_queue
+from xtrust.application.training_receipt import make_receipt
+from xtrust.application.training_report import export_training_report
 from xtrust.application.candidate_registry import CandidateRegistry, CHANNELS as CANDIDATE_CHANNELS
 from xtrust.application.comparison import compare, METRICS
 from xtrust.application.comparison_export import export_comparison
@@ -85,12 +88,15 @@ class LabThread(QThread):
     ready=Signal(object)
     failed=Signal(str)
     progress=Signal(int,int,str)
+    lifecycle=Signal(object)
     def __init__(self,task,args,parent):
         super().__init__(parent);self.task=task;self.args=args
     def run(self):
         try:
             if self.task is compare:
                 self.ready.emit(self.task(*self.args[:-2], protocol=self.args[-2], feature_context=self.args[-1], progress=self.progress.emit, cancelled=self.isInterruptionRequested))
+            elif self.task in (run_search_handoff, run_queue):
+                self.ready.emit(self.task(*self.args, lifecycle=self.lifecycle.emit, cancelled=self.isInterruptionRequested))
             elif self.task is run_search:
                 self.ready.emit(self.task(*self.args, progress=self.progress.emit, cancelled=self.isInterruptionRequested))
             else:self.ready.emit(self.task(*self.args))
@@ -105,6 +111,7 @@ RELEASE_CANDIDATE = "HF06-J-CANDIDATE"
 
 
 class Bridge(QObject):
+    trainingChanged = Signal()
     workflowChanged = Signal()
     searchChanged = Signal()
     cnnChanged = Signal()
@@ -134,6 +141,14 @@ class Bridge(QObject):
         self.prep_worker = None
         self.lab_worker = None
         self.model_worker = None
+        self.training_worker = None
+        self.training_ticket = None
+        self.training_channel = "search"
+        self.training_receipt = None
+        self.training_event = {}
+        self.training_history = []
+        self.training_curves = {}
+        self.training_error = ""
         self.search_worker = None
         self.search_report = {}
         self.search_error = ""
@@ -256,7 +271,7 @@ class Bridge(QObject):
 
     def _any_busy(self):
         return bool(self.running or self.cnn_worker or self.science_worker or
-                    self.prep_worker or self.lab_worker or self.model_worker or self.search_worker)
+                    self.prep_worker or self.lab_worker or self.model_worker or self.search_worker or self.training_worker)
 
     @Property(bool, notify=cnnChanged)
     def cnnBusy(self):
@@ -440,7 +455,7 @@ class Bridge(QObject):
 
     @Slot(QUrl)
     def load(self, url):
-        if self.cnn_worker or self.running or self.science_worker or self.prep_worker or self.lab_worker or self.model_worker or self.search_worker or not url.isLocalFile():
+        if self.cnn_worker or self.running or self.science_worker or self.prep_worker or self.lab_worker or self.model_worker or self.search_worker or self.training_worker or not url.isLocalFile():
             return
         self.pipeline_registry.invalidate(); self.role_registry.clear(); self.workflow.reset(); self.model_revisions.clear(); self.provenance.clear(); self.workflowChanged.emit()
         self.cnn_result = {}; self.cnn_error = ""; self.cnnChanged.emit()
@@ -520,7 +535,7 @@ class Bridge(QObject):
 
     @Property(bool, notify=prepChanged)
     def prepBusy(self):
-        return self.prep_worker is not None or self.lab_worker is not None or self.model_worker is not None or self.cnn_worker is not None or self.search_worker is not None
+        return self.prep_worker is not None or self.lab_worker is not None or self.model_worker is not None or self.cnn_worker is not None or self.search_worker is not None or self.training_worker is not None
 
     @Property('QVariantMap', notify=prepChanged)
     def prepSummary(self):
@@ -1146,6 +1161,206 @@ class Bridge(QObject):
         self.search_worker.deleteLater();self.search_worker=None
         self.searchChanged.emit();self.prepChanged.emit()
 
+    def _training_context(self):
+        roles = self.role_registry.require_model(self.data["sha256"], self.prep_result.manifest, self.prep_result.manifest.get("role_identity"))
+        protocol = self.protocol_registry.require(self.data["sha256"], roles.identity)
+        return self.prep_result, roles, self.pipeline_registry, protocol
+
+    @Property(bool, notify=trainingChanged)
+    def trainingBusy(self):
+        return self.training_worker is not None
+
+    @Property("QVariantMap", notify=trainingChanged)
+    def trainingEvent(self):
+        return self.training_event
+
+    @Property("QVariantList", notify=trainingChanged)
+    def trainingHistory(self):
+        return self.training_history
+
+    @Property("QVariantMap", notify=trainingChanged)
+    def trainingCurves(self):
+        return self.training_curves
+
+    @Property(str, notify=trainingChanged)
+    def trainingError(self):
+        return self.training_error
+
+    @Slot(bool)
+    def trainManualReady(self, comparison):
+        if self._any_busy() or not self.workflow.current("prep"):
+            return
+        channel = "comparison" if comparison else "model"
+        self.training_receipt = None
+        self.training_event = {}
+        self.training_history = []
+        self.training_curves = {}
+        self.training_error = ""
+        self.training_ticket = None
+        self.training_channel = channel
+        try:
+            context = self._training_context()
+            run = self.manual_selection.peek(channel, self.workflow)
+            args = (*context, self.candidate_registry, self.workflow, run)
+            handoff = prepare_manual_handoff(*args)
+            self.training_ticket = begin_manual_handoff(*args, handoff)
+            self.training_worker = LabThread(run_queue, (self.explorer.records, *context, handoff["queue"]), self)
+            self.training_worker.lifecycle.connect(self._training_event)
+            self.training_worker.ready.connect(self._training_ready)
+            self.training_worker.failed.connect(self._training_failed)
+            self.training_worker.finished.connect(self._training_finished)
+            self.training_worker.start()
+        except (ValueError, TypeError, KeyError, RuntimeError) as exc:
+            self._training_failed(str(exc))
+        self.trainingChanged.emit(); self.prepChanged.emit(); self.workflowChanged.emit()
+
+    @Slot()
+    def trainSearchWinner(self):
+        if self._any_busy() or not self.workflow.current("search") or not self.workflow.current("prep"):
+            return
+        self.training_ticket = None
+        self.training_channel = "search"
+        self.training_receipt = None
+        self.training_event = {}
+        self.training_history = []
+        self.training_curves = {}
+        self.training_error = ""
+        try:
+            context = self._training_context()
+            report = {k:v for k,v in self.search_report.items() if k != "provenance"}
+            receipt = self.provenance["search"]
+            args = (*context, self.candidate_registry, self.workflow, receipt, report)
+            handoff = prepare_search_handoff(*args)
+            self.training_worker = LabThread(run_search_handoff, (self.explorer.records, *args, handoff), self)
+            self.training_worker.lifecycle.connect(self._training_event)
+            self.training_worker.ready.connect(self._training_ready)
+            self.training_worker.failed.connect(self._training_failed)
+            self.training_worker.finished.connect(self._training_finished)
+            self.training_worker.start()
+        except (ValueError, TypeError, KeyError, RuntimeError) as exc:
+            self.training_error = str(exc)
+        self.trainingChanged.emit(); self.prepChanged.emit()
+
+    @Slot(object)
+    def _training_event(self, event):
+        self.training_event = event
+        self.training_history = [*self.training_history, {k: event[k] for k in ("elapsed_seconds", "cpu_percent", "rss_bytes", "completed_folds") if k in event}][-512:]
+        if "fold" in event:
+            self.training_curves = {"candidate": event.get("candidate"), "fold": event["fold"], **event.get("curves", {})}
+        self.trainingChanged.emit()
+
+    @Slot(object)
+    def _training_ready(self, result):
+        try:
+            if self.training_worker.isInterruptionRequested() or not self.workflow.current("prep") or (self.training_ticket is None and not self.workflow.current("search")):
+                raise ValueError("Training cancelled or stale")
+            receipt = make_receipt(result, *self._training_context())
+            if self.training_ticket is not None:
+                finish_manual_handoff(self.candidate_registry, self.workflow, self.training_ticket, result)
+                self.training_ticket = None
+                self.workflowChanged.emit()
+            self.training_receipt = receipt
+        except (ValueError, TypeError, KeyError, RuntimeError) as exc:
+            self._training_failed(str(exc))
+        self.trainingChanged.emit()
+
+    @Slot(str)
+    def _training_failed(self, error):
+        if self.training_ticket is not None:
+            fail_manual_handoff(self.candidate_registry, self.workflow, self.training_ticket, bool(self.training_worker and self.training_worker.isInterruptionRequested()))
+            self.training_ticket = None
+            self.workflowChanged.emit()
+        self.training_receipt = None
+        self.training_error = error
+        self.trainingChanged.emit()
+
+    @Slot()
+    def _training_finished(self):
+        self.training_worker.deleteLater(); self.training_worker = None
+        self.trainingChanged.emit(); self.prepChanged.emit()
+
+    @Slot()
+    def cancelTraining(self):
+        if self.training_worker:
+            self.training_worker.requestInterruption()
+
+    @Property("QVariantList", notify=trainingChanged)
+    def finalCandidates(self):
+        if not self.training_receipt or not self.workflow.current(self.training_channel) or not self.workflow.current("prep"):
+            return []
+        return [r["name"] for r in self.training_receipt["payload"]["result"]["configuration"]["requests"]]
+
+    @Slot(int, bool, bool)
+    def saveFinalBundle(self, index, consent, turkish):
+        from xtrust.application.final_model import fit_final, bind_replay, export_bundle
+        if self._any_busy() or not 0 <= index < len(self.finalCandidates):
+            return
+        path, _ = QFileDialog.getSaveFileName(None, "Model paketi" if turkish else "Model bundle", "XTRUST_MODEL.json", "JSON (*.json)")
+        if not path:
+            return
+        context = self._training_context()
+        def task():
+            artifact = fit_final(self.explorer.records, *context, self.training_receipt, index, allow_training_data=consent)
+            bundle = bind_replay(artifact, *context[:3])
+            export_bundle(path, bundle, allow_sensitive=consent)
+            return path
+        self.training_error = ""
+        self.training_worker = LabThread(task, (), self)
+        self.training_worker.ready.connect(self._final_bundle_ready)
+        self.training_worker.failed.connect(self._final_bundle_failed)
+        self.training_worker.finished.connect(self._training_finished)
+        self.training_worker.start()
+        self.trainingChanged.emit(); self.prepChanged.emit()
+
+    @Slot(bool)
+    def predictModelCsv(self, turkish):
+        from xtrust.application.prediction_studio import predict_csv
+        if self._any_busy():
+            return
+        model, _ = QFileDialog.getOpenFileName(None, "Model paketi" if turkish else "Model bundle", "", "JSON (*.json)")
+        if not model:
+            return
+        source, _ = QFileDialog.getOpenFileName(None, "Girdi verisi" if turkish else "Input data", "", "CSV (*.csv)")
+        if not source:
+            return
+        output, _ = QFileDialog.getSaveFileName(None, "Tahminler" if turkish else "Predictions", "XTRUST_PREDICTIONS.csv", "CSV (*.csv)")
+        if not output:
+            return
+        self.training_error = ""
+        self.training_worker = LabThread(predict_csv, (model, source, output), self)
+        self.training_worker.ready.connect(self._prediction_csv_ready)
+        self.training_worker.failed.connect(self._final_bundle_failed)
+        self.training_worker.finished.connect(self._training_finished)
+        self.training_worker.start()
+        self.trainingChanged.emit(); self.prepChanged.emit()
+
+    @Slot(object)
+    def _prediction_csv_ready(self, count):
+        self.training_error = f"Predictions saved / Tahminler kaydedildi: {count}"
+        self.trainingChanged.emit()
+
+    @Slot(object)
+    def _final_bundle_ready(self, path):
+        self.training_error = "Model bundle saved / Model paketi kaydedildi: " + path
+        self.trainingChanged.emit()
+
+    @Slot(str)
+    def _final_bundle_failed(self, error):
+        self.training_error = error
+        self.trainingChanged.emit()
+
+    @Slot(bool, result=str)
+    def exportTrainingReport(self, turkish):
+        if self._any_busy() or not self.training_receipt or not self.workflow.current(self.training_channel) or not self.workflow.current("prep"):
+            return "No current training receipt" if not turkish else "Güncel eğitim kaydı yok"
+        path, _ = QFileDialog.getSaveFileName(None, "Eğitim raporu" if turkish else "Training report", "XTRUST_TRAINING.json", "JSON (*.json)")
+        if not path: return ""
+        try:
+            export_training_report(path, self.training_receipt, *self._training_context())
+        except (ValueError, TypeError, KeyError, RuntimeError, OSError) as exc:
+            return str(exc)
+        return "Eğitim raporu kaydedildi" if turkish else "Training report saved"
+
     @Slot(bool,result=str)
     def exportSearch(self,turkish):
         if self._any_busy() or not self.workflow.current("search") or not self.search_report:return ""
@@ -1443,6 +1658,9 @@ def main():
         bridge.lab_worker.wait()
     if bridge.model_worker:
         bridge.model_worker.wait()
+    if bridge.training_worker:
+        bridge.training_worker.requestInterruption()
+        bridge.training_worker.wait()
     if bridge.search_worker:
         bridge.search_worker.requestInterruption()
         bridge.search_worker.wait()

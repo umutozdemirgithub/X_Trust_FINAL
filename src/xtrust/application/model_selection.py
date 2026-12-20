@@ -187,6 +187,12 @@ class ManualSelection:
         self._pending[run["channel"]]=dict(run=run,revision=workflow.entries[run["channel"]].revision,check=deepcopy(check))
         return run
 
+    def peek(self, channel, workflow):
+        old = self._pending.get(channel)
+        if old is None or old["revision"] != workflow.entries[channel].revision or workflow.entries[channel].running is not None:
+            raise ValueError("No current READY manual selection")
+        return deepcopy(old["run"])
+
     def take(self, run, registry, workflow):
         old=self._pending.pop(run["channel"],None)
         if old is None:return None

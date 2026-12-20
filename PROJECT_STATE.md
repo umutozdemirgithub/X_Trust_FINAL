@@ -48,3 +48,9 @@ HF06-I definitive gate: 1007 PASS, 1 SKIP, 4 WARNING, exit 0; 25/25 unified gate
 HF06-I verified parent 832fe50bebf0d87acc3144a19b630a3d14ce57d0 / TREE c1084c02f8e81d0c92dfe1876db685927d45ff48; ZIP 5abb505c262e6d53f26542372fda22294564ddc9e175f3d3c52f4a343d70eb33.
 Offline bounded Grid, Random and Gaussian-process Bayesian HPO and AutoML on approved outer-training CV. Full-fold objectives, pruning/patience/cancellation controls, trial receipt registry, AURORA native UI. No outer validation/test fit or scoring, no Arena champion assignment or persisted fitted models. See HF06_J_DEVELOPMENT_REPORT.md. Next HF06-K Training Studio. Physical Windows/EXE NOT_RUN.
 HF06-J definitive gate: 1033 PASS, 1 SKIP, 4 WARNING, exit 0; 26/26 unified gates, 20/20 Qt/QML and 5/5 simulated scales. Physical Windows/EXE NOT_RUN. Evidence and tested manifest embedded.
+
+
+## HF06-K candidate
+# HF06-K consolidated candidate
+
+Grouped Linux backend regression: 1098 passed, 2 skipped, 0 failed; eight processes, all exit 0. Skips: PySide6 unavailable and Windows kernel required. Grouped collection may differ from single-process collection; not reconciled at node level. Windows EXE, Qt runtime and physical acceptance NOT RUN. GitHub/Drive synchronization pending. Earlier J evidence retained as historical, not K acceptance.
