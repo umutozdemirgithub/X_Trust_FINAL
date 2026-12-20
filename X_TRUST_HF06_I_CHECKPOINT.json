@@ -1,0 +1,75 @@
+{
+  "project": "X-Trust v1.0.0 PREMIUM FINAL",
+  "phase": "HF06-I",
+  "status": "CANDIDATE",
+  "date": "2026-12-20",
+  "git_sha": "832fe50bebf0d87acc3144a19b630a3d14ce57d0",
+  "git_tree": "c1084c02f8e81d0c92dfe1876db685927d45ff48",
+  "git_branch": "checkpoint/hf06-i-professional-model-selection",
+  "git_parent_sha": "1095b3b8b26e9365071c93c49f3c07c9f14c9d3e",
+  "github_blob_match": {
+    "matched": 639,
+    "total": 639
+  },
+  "source_manifest": {
+    "sha256": "8143adf821af43cebc632a638727ce795814fd0ce588fa93dc62add6884e55e5",
+    "entries": 638
+  },
+  "drive_artifacts": [
+    {
+      "name": "X_TRUST_HF06_I_PROFESSIONAL_MODEL_SELECTION_CONSOLIDATED_CANDIDATE.zip",
+      "id": "1O7lv7lFWQjd2qdtTjpLqHayr2RaHHtmr",
+      "bytes": 1646038,
+      "sha256": "5abb505c262e6d53f26542372fda22294564ddc9e175f3d3c52f4a343d70eb33",
+      "parent_id": "1mtsAMrUXPSTA7jDZu7GJbpa7j_e1F-Oh",
+      "verification": "Drive SHA-256 metadata matches local bytes"
+    },
+    {
+      "name": "X_TRUST_HF06_I_PROFESSIONAL_MODEL_SELECTION_CONSOLIDATED_CANDIDATE.sha256",
+      "id": "1wV3pnPJ6md0JO_2WKhkT9LqQnY4kfZah",
+      "bytes": 137,
+      "sha256": "33a7035f69e866f16594efda6a4a394bd3739193acdea584df9c17b21c2ae1dc",
+      "parent_id": "1mtsAMrUXPSTA7jDZu7GJbpa7j_e1F-Oh",
+      "verification": "Drive SHA-256 metadata matches local bytes"
+    }
+  ],
+  "acceptance": {
+    "backend": {
+      "pass": 1007,
+      "skip": 1,
+      "warning": 4,
+      "fail": 0,
+      "exit_code": 0
+    },
+    "unified": {
+      "pass": 25,
+      "total": 25
+    },
+    "qml": {
+      "pass": 19,
+      "total": 19
+    },
+    "simulated_dpi": {
+      "pass": 5,
+      "total": 5
+    },
+    "additional_locale_comparison": "PASS_TR_LIGHT",
+    "platform": "Linux",
+    "python": "3.12.16",
+    "pyside6": "6.8.3",
+    "gate_input_manifest_sha256": "9dcd69303bdd8e21339dc32dc7a90532470ebb33a74418e958b205f347002b14",
+    "gate_input_entries": 634,
+    "evidence_sha256": "e1bc01a22aefd4e27fc4cf642c95f03c4d2ebdf3ddf200f9d0bc67d0cb54fae9",
+    "windows_exe": "NOT_RUN",
+    "physical_windows": "PENDING_HF06_S",
+    "quality_score": "NOT_RATED"
+  },
+  "known_risks": [
+    "Windows kernel test skipped; four prior MLP convergence warnings.",
+    "Windows Python 3.11.9 build and physical acceptance pending.",
+    "Stage is validation-only, no model fitting or scoring. Exact request/revision READY handoff; direct execution retained via common preflight.",
+    "Candidate history is in-session; export before app exit. CNN independent-test and multi-target exploratory routes remain separate.",
+    "No HPO/AutoML, automatic Arena ranking or final quality rating in HF06-I."
+  ],
+  "next_phase": "HF06-J — HPO / AutoML"
+}
