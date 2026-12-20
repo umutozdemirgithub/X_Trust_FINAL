@@ -14,7 +14,7 @@ from xtrust.science.preprocessing import prepare
 def test_bound(tmp_path, method):
     path=tmp_path/'data.csv'; rng=np.random.default_rng(42)
     x=rng.normal(size=(80,3)); y=x.sum(axis=1)+rng.normal(size=80)
-    with path.open('w') as f:
+    with path.open('w', newline='', encoding='utf-8') as f:
         w=csv.writer(f); w.writerow(['a','b','c','y']); w.writerows([['' if i%5==0 else a,b,c,t] for i,((a,b,c),t) in enumerate(zip(x,y))])
     s=profile_file(str(path),retain_records=True)
     roles=DataRoles(s['sha256'],tuple(s['columns']),3,(0,1,2))

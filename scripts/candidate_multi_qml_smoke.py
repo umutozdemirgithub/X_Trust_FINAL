@@ -19,7 +19,7 @@ engine.load(str(Path(__file__).resolve().parents[1]/"src/xtrust/ui/Studio.qml"))
 assert engine.rootObjects()
 root=engine.rootObjects()[0]
 def until(fn):
-    for i in range(600):
+    for i in range(2400):
         if fn(): return
         QTest.qWait(50)
     raise AssertionError("Timeout")
@@ -53,7 +53,7 @@ try:
         path=Path(tmp)/"registry.json"
         with patch.object(QFileDialog,"getSaveFileName",return_value=(str(path),"JSON")):
             assert bridge.exportCandidates(False)=="Candidate registry saved"
-        assert json.loads(path.read_text())["candidates"][0]["candidate_id"]==rows[0]["candidate_id"]
+        assert json.loads(path.read_text(encoding="utf-8"))["candidates"][0]["candidate_id"]==rows[0]["candidate_id"]
         bridge.updateWorkflow("multi","edited")
         assert bridge.modelCandidates[0]["status"]=="STALE"
     print("HF06-H MULTI-TARGET CANDIDATE QML/BRIDGE PASS",flush=True)

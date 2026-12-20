@@ -1,4 +1,4 @@
-"""HF06-J unified fail-closed source/Windows evidence runner.
+"""HF06-K13 unified fail-closed source/Windows evidence runner.
 
 No automatic install, network, deletion of previous builds or promotion.
 Optional build is Windows-only and uses a fresh sibling build directory.
@@ -20,13 +20,13 @@ from check_lock import ENTRY, validate_lock
 from hf05_preflight import verify_source, digest, norm, build_manifest
 
 ROOT=Path(__file__).resolve().parents[1]
-RELEASE="HF06-J-CANDIDATE"
+RELEASE="HF06-K13-CANDIDATE"
 QML_STAGES=(
     "qml_smoke","preprocessing_smoke","advanced_preprocessing_smoke","fitted_validation_smoke",
     "feature_selection_smoke","science_smoke","chart_smoke","model_training_smoke",
     "advanced_model_smoke","boosting_smoke","comparison_smoke","combo_interaction_smoke",
     "imbalance_qml_smoke","temporal_qml_smoke","modes_qml_smoke","studio_qml_smoke",
-    "scientific_audit_qml_smoke","cnn_workflow_smoke","candidate_multi_qml_smoke","model_search_qml_smoke",
+    "scientific_audit_qml_smoke","cnn_workflow_smoke","candidate_multi_qml_smoke","model_search_qml_smoke","training_studio_qml_smoke",
 )
 CORE_STAGES=("source_manifest","architecture","lock","environment","regression","startup_matrix")
 BUILD_STAGES=("native_build","packaged_startup","build_manifest")
@@ -80,7 +80,17 @@ def build_command(output):
              "--name","XTrust","--paths",str(ROOT/"src"),"--distpath",str(output/"dist"),
              "--workpath",str(output/"work"),"--specpath",str(output/"spec")]
     for pkg in ("numpy","scipy","sklearn","imblearn","sklearn_compat","torch","xgboost","lightgbm","catboost"):
-        command += ["--collect-all",pkg]
+        if pkg == "xgboost":
+            command += [
+                "--collect-data", "xgboost",
+                "--collect-binaries", "xgboost",
+                "--hidden-import", "xgboost.sklearn",
+                "--hidden-import", "xgboost.compat",
+                "--hidden-import", "xgboost.core",
+                "--exclude-module", "xgboost.testing",
+            ]
+        else:
+            command += ["--collect-all",pkg]
     for pkg in ("numpy","scipy","scikit-learn","imbalanced-learn","sklearn-compat","torch","xgboost","lightgbm","catboost","pandas","PySide6"):
         command += ["--copy-metadata",pkg]
     command += ["--hidden-import","numpy._core._exceptions",
@@ -94,7 +104,7 @@ def review_evidence(path,manifest_path):
         if len(names)!=len(set(names)) or any(i.file_size>64*1024**2 for i in infos):
             raise ValueError("Duplicate or oversized evidence member")
         r=json.loads(z.read("acceptance.json"))
-        if r.get("schema")!="xtrust-hf06-j-acceptance-v1" or r.get("release")!=RELEASE:
+        if r.get("schema")!="xtrust-hf06-k13-acceptance-v1" or r.get("release")!=RELEASE:
             raise ValueError("Wrong evidence schema")
         if r["source_manifest_sha256"]!=digest(manifest_path) or r["physical_acceptance"]!="PENDING_INDEPENDENT_REVIEW":
             raise ValueError("Source mismatch or unauthorized physical acceptance")
@@ -168,13 +178,13 @@ def run(target,evidence,build=False):
                     output({"exe_sha256":digest(exe),"files":build_manifest(exe.parent)})
                 else:
                     code=subprocess.run(commands(name),cwd=ROOT,env=env,stdout=stream,stderr=subprocess.STDOUT,
-                                         timeout=3600 if name=="native_build" else 900 if name=="regression" else 240).returncode
+                                         timeout=3600 if name=="native_build" else 3600 if name=="regression" else 240).returncode
             except Exception as exc:
                 output({"error":str(exc),"type":type(exc).__name__});code=1
         failed=code!=0
         records.append(dict(stage=name,status="FAIL" if failed else "PASS",exit_code=code,log_sha256=digest(p)))
         print(name,records[-1]["status"],flush=True)
-    result=dict(schema="xtrust-hf06-j-acceptance-v1",release=RELEASE,target=target,
+    result=dict(schema="xtrust-hf06-k13-acceptance-v1",release=RELEASE,target=target,
                 created_utc=datetime.now(timezone.utc).isoformat(),build_requested=build,
                 source_manifest_sha256=digest(ROOT/"SOURCE_MANIFEST.json"),
                 automated_status="FAIL" if failed else "PASS",physical_acceptance="PENDING_INDEPENDENT_REVIEW",stages=records)

@@ -36,7 +36,7 @@ def evidence(tmp_path, *, failed=False, bad_log=False, bad_status=False, unautho
         blocked=bool(code)
     if bad_status:records[-1]["status"]="PASS"
     if bad_log:logs[stage_names()[0]+".log"]=b"tampered"
-    report=dict(schema="xtrust-hf06-j-acceptance-v1",release=RELEASE,target="source",build_requested=False,
+    report=dict(schema="xtrust-hf06-k13-acceptance-v1",release=RELEASE,target="source",build_requested=False,
                 source_manifest_sha256=hashlib.sha256(manifest.read_bytes()).hexdigest(),
                 automated_status="FAIL" if failed else "PASS",
                 physical_acceptance="PASS" if unauthorized else "PENDING_INDEPENDENT_REVIEW",stages=records)

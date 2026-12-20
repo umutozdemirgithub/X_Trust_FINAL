@@ -57,7 +57,7 @@ def check():
                 output=Path(temp)/"audit.json"
                 with patch("xtrust.ui.quick.QFileDialog.getSaveFileName",return_value=(str(output),"")):
                     click("exportScientificAudit")
-                assert verify_receipt(json.loads(output.read_text()))
+                assert verify_receipt(json.loads(output.read_text(encoding="utf-8")))
             setp("preprocessingPane","tab",2)
             click("approvePipeline")
             assert bridge.pipelineStatus=="APPROVED",bridge.pipelineStatus

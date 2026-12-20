@@ -12,7 +12,7 @@ from xtrust.science.preprocessing import prepare
 @pytest.mark.parametrize('method',['isolation_forest','lof','mahalanobis','mcd','elliptic_envelope','pca'])
 def test_bound(tmp_path,method):
     path=tmp_path/'data.csv'
-    with path.open('w') as f:
+    with path.open('w', newline='', encoding='utf-8') as f:
         w=csv.writer(f);w.writerow(['a','b','y']);w.writerows(np.random.default_rng(42).normal(size=(80,3)))
     s=profile_file(str(path),retain_records=True)
     roles=DataRoles(s['sha256'],tuple(s['columns']),2,(0,1))

@@ -80,7 +80,7 @@ def check():
             assert set(r["provenance"]["candidate_ids"])=={t["candidate_id"] for t in bridge.modelCandidates}
             assert obj("searchResultsPanel").property("visible")
             with patch.object(QFileDialog,"getSaveFileName",return_value=(str(out),"JSON")):click("exportSearch")
-            assert json.loads(out.read_text())["kind"]=="search"
+            assert json.loads(out.read_text(encoding="utf-8"))["kind"]=="search"
             root.grabWindow().save(str(Path(td.name)/"hpo.png"))
             obj("searchSeed").setProperty("text","43")
             assert bridge.workflowStatus["search"]=="STALE" and not obj("exportSearch").property("enabled")

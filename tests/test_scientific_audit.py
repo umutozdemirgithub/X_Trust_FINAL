@@ -30,7 +30,7 @@ def test_audit_integrity_no_raw_values_and_exclusive_export(tmp_path):
     assert "target_copy" in {a["code"] for a in receipt["advice"]}
     assert verify_receipt(receipt)==receipt["receipt_sha256"]
     path=tmp_path/"audit.json";export_receipt(receipt,path)
-    assert json.loads(path.read_text())==receipt
+    assert json.loads(path.read_text(encoding='utf-8'))==receipt
     with pytest.raises(FileExistsError):export_receipt(receipt,path)
     corrupt=copy.deepcopy(receipt);corrupt["ledger"][0]["status"]="FAILED"
     with pytest.raises(ValueError,match="digest"):verify_receipt(corrupt)

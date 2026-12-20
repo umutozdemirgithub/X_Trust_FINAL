@@ -51,7 +51,7 @@ def check():
             assert bridge.validationReady,bridge.labSummary
             assert len(bridge.labSummary["folds"])==4
             with patch.object(QFileDialog,"getSaveFileName",return_value=(str(folds),"JSON")):click("exportValidation")
-            assert json.loads(folds.read_text())["outer_training_rows"]==56
+            assert json.loads(folds.read_text(encoding="utf-8"))["outer_training_rows"]==56
             assert bridge.workflowStatus["validation"] == "CURRENT"
             obj("cvGap").setProperty("currentIndex",2)
             assert bridge.workflowStatus["validation"] == "STALE"

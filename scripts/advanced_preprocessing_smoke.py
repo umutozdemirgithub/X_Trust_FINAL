@@ -56,7 +56,7 @@ def check():
                 with patch.object(QFileDialog,"getSaveFileName",return_value=(path,"JSON (*.json)")):
                     assert QMetaObject.invokeMethod(obj("savePrepDraft"),"clicked")
                 assert Path(path).exists(),pane.property("feedback")
-                assert json.loads(Path(path).read_text())["steps"][0]["method"]=="knn"
+                assert json.loads(Path(path).read_text(encoding="utf-8"))["steps"][0]["method"]=="knn"
                 pane.setProperty("steps",[])
                 with patch.object(QFileDialog,"getOpenFileName",return_value=(path,"JSON (*.json)")):
                     assert QMetaObject.invokeMethod(obj("loadPrepDraft"),"clicked")

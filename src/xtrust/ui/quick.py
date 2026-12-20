@@ -107,7 +107,7 @@ from xtrust.application.sequence_training import run_csv_sequence, normalize_ui_
 from xtrust.application.sequence_training import sequence_specs
 
 
-RELEASE_CANDIDATE = "HF06-J-CANDIDATE"
+RELEASE_CANDIDATE = "HF06-K13-CANDIDATE"
 
 
 class Bridge(QObject):
