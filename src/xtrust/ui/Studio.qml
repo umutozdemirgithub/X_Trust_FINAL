@@ -582,6 +582,7 @@ ApplicationWindow {
                             required property var modelData; required property int index
                             readonly property string route: modelData[2]
                             readonly property bool available: ["overview","data","analysis","prep","models","hpo","automl","training","arena","experiments","report"].indexOf(route)>=0
+                            readonly property bool stageAllowed: route==="analysis" ? (backend.analysisPreviewEnabled || !!backend.approvedProtocolId) : route==="prep" ? (win.workflow.prep==="CURRENT" || win.workflow.prep==="STALE" || win.workflow.prep==="FAILED" || win.workflow.prep==="CANCELLED" || win.workflow[sciencePane.activeChannel]==="CURRENT") : true
                             readonly property bool activeRoute:
                                 route==="overview"&&overviewPage ||
                                 route==="data"&&!overviewPage&&!cnnPage&&!sciencePage&&!prepPage&&!modelPage ||
@@ -601,7 +602,7 @@ ApplicationWindow {
                                 Image { smooth: true; mipmap: true; sourceSize.width: Math.ceil(width * 2); sourceSize.height: Math.ceil(height * 2); visible: !!route; Layout.preferredWidth: 19; Layout.preferredHeight: 19; source: visible ? "icons/nav"+modelData[3]+(dark?"d":"l")+".svg" : "" }
                                 Txt { visible: !compact; Layout.fillWidth: true; wrapMode: route==="roles"?Text.WordWrap:Text.NoWrap; elide: route==="roles"?Text.ElideNone:Text.ElideRight; text: t(modelData[0],modelData[1]); color: activeRoute ? accent : muted; opacity: route&&!available?0.55:1; font.pixelSize: route ? 13 : 10; font.bold: activeRoute }
                             }
-                            MouseArea { anchors.fill: parent; enabled: available&&!backend.cnnBusy&&!backend.modelBusy&&!backend.comparisonBusy&&!backend.searchBusy; cursorShape: enabled?Qt.PointingHandCursor:Qt.ArrowCursor; onClicked: {
+                            MouseArea { anchors.fill: parent; enabled: available&&stageAllowed&&!backend.cnnBusy&&!backend.modelBusy&&!backend.comparisonBusy&&!backend.searchBusy; cursorShape: enabled?Qt.PointingHandCursor:Qt.ArrowCursor; onClicked: {
                                 win.overviewPage=false;win.cnnPage=false;win.sciencePage=false;win.rolesPage=false;win.prepPage=false;win.modelPage=false;win.arenaPage=false
                                 if(route==="overview"){win.overviewPage=true}
                                 else if(route==="data")win.openHub(0)
@@ -614,7 +615,7 @@ ApplicationWindow {
                                 else if(route!=="data")win.openScience(route==="advisor"?6:0)
                             } }
                             ToolTip.visible: route!=="" && navHover.hovered && (compact || !available)
-                            ToolTip.text: t(modelData[0],modelData[1]) + (available?"":t(" · Planned"," · Planlandı"))
+                            ToolTip.text: t(modelData[0],modelData[1]) + (!available?t(" · Planned"," · Planlandı"):!stageAllowed?t(" · Complete the preceding stage first"," · Önce önceki aşamayı tamamlayın"):"")
                             HoverHandler{id:navHover}
                         }
                     }
