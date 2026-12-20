@@ -1,4 +1,4 @@
-"""HF06-H unified fail-closed source/Windows evidence runner.
+"""HF06-I unified fail-closed source/Windows evidence runner.
 
 No automatic install, network, deletion of previous builds or promotion.
 Optional build is Windows-only and uses a fresh sibling build directory.
@@ -20,7 +20,7 @@ from check_lock import ENTRY, validate_lock
 from hf05_preflight import verify_source, digest, norm, build_manifest
 
 ROOT=Path(__file__).resolve().parents[1]
-RELEASE="HF06-H-CANDIDATE"
+RELEASE="HF06-I-CANDIDATE"
 QML_STAGES=(
     "qml_smoke","preprocessing_smoke","advanced_preprocessing_smoke","fitted_validation_smoke",
     "feature_selection_smoke","science_smoke","chart_smoke","model_training_smoke",
@@ -94,7 +94,7 @@ def review_evidence(path,manifest_path):
         if len(names)!=len(set(names)) or any(i.file_size>64*1024**2 for i in infos):
             raise ValueError("Duplicate or oversized evidence member")
         r=json.loads(z.read("acceptance.json"))
-        if r.get("schema")!="xtrust-hf06-h-acceptance-v1" or r.get("release")!=RELEASE:
+        if r.get("schema")!="xtrust-hf06-i-acceptance-v1" or r.get("release")!=RELEASE:
             raise ValueError("Wrong evidence schema")
         if r["source_manifest_sha256"]!=digest(manifest_path) or r["physical_acceptance"]!="PENDING_INDEPENDENT_REVIEW":
             raise ValueError("Source mismatch or unauthorized physical acceptance")
@@ -174,7 +174,7 @@ def run(target,evidence,build=False):
         failed=code!=0
         records.append(dict(stage=name,status="FAIL" if failed else "PASS",exit_code=code,log_sha256=digest(p)))
         print(name,records[-1]["status"],flush=True)
-    result=dict(schema="xtrust-hf06-h-acceptance-v1",release=RELEASE,target=target,
+    result=dict(schema="xtrust-hf06-i-acceptance-v1",release=RELEASE,target=target,
                 created_utc=datetime.now(timezone.utc).isoformat(),build_requested=build,
                 source_manifest_sha256=digest(ROOT/"SOURCE_MANIFEST.json"),
                 automated_status="FAIL" if failed else "PASS",physical_acceptance="PENDING_INDEPENDENT_REVIEW",stages=records)

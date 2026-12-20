@@ -44,6 +44,11 @@ def model(classification=False):
     obj("modelAlgorithm").setProperty("currentIndex",0)
     assert not obj("modelValidation").property("visible")
     assert not obj("runModel").property("visible")
+    click("stageModelCandidates")
+    staged=bridge.stagedSelections.get("model",{})
+    assert staged.get("status")=="READY",staged
+    state["staged_single"]=staged["run_id"]
+    assert not bridge.modelBusy
     click("continueTraining")
     assert obj("modelValidation").property("visible")
     assert obj("runModel").property("visible")
@@ -68,6 +73,7 @@ def check():
             assert len(bridge.modelHistory)==1
             candidates=bridge.modelCandidates
             assert len(candidates)==1 and candidates[0]["status"]=="CURRENT",candidates
+            assert candidates[0]["run_id"]==state["staged_single"]
             assert candidates[0]["candidate_id"] in bridge.modelSummary["provenance"]["candidate_ids"]
             assert candidates[0]["experiment_id"]==bridge.modelSummary["id"]
             obj("modelPane").setProperty("tab",3)

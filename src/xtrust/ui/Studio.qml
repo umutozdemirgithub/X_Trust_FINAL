@@ -1997,7 +1997,22 @@ ApplicationWindow {
                 property string taskKey: taskModel.currentIndex===0?"regression":"classification"
                 property var catalog: backend.modelSpecs(taskKey)
                 property var discovery: backend.unifiedSpecs(taskKey)
-                property var filtered: discovery.filter(function(m){return (familyFilter.currentIndex===0 || m.family===(familyFilter.currentIndex===1?"classical":"deep")) && m.label.toLowerCase().indexOf(modelSearch.text.trim().toLowerCase())>=0})
+                property var categoryKeys: ["","","","linear","kernel","neighbors","probabilistic","tree","ensemble","boosting","neural","sequence"]
+                property var filtered: discovery.filter(function(m){var i=familyFilter.currentIndex,q=modelSearch.text.trim().toLowerCase();return (i<=0 || i===1&&m.family==="classical" || i===2&&m.family==="deep" || i>=3&&m.category===categoryKeys[i]) && (m.label.toLowerCase().indexOf(q)>=0||m.key.indexOf(q)>=0)})
+                property var filteredTabular: filtered.filter(function(m){return m.protocol==="tabular"})
+                property var lockedSelection: backend.selectionProtocol
+                property var stagedSelection: backend.stagedSelections[compareMode.checked?"comparison":"model"]||({})
+                property string selectionFeedback:""
+                function stageSelection(){
+                    var p=lockedSelection, mode=stageProtocolChoice.currentIndex===1?"holdout":p.mode
+                    var mi=modeKeys.indexOf(mode),ki=[2,3,4,5,6,7,8,9,10].indexOf(p.k),gi=[0,1,2,3,5,10,20,50].indexOf(mode==="walk"||mode==="sliding"?p.gap:0)
+                    if(mi<0||ki<0||gi<0||mode==="nested"){selectionFeedback=t("Select a supported locked validation protocol or holdout.","Desteklenen kilitli doğrulama protokolünü veya holdout seçin.");return}
+                    validationMode.currentIndex=mi;foldCount.currentIndex=ki;modelSeed.text=String(p.seed);gapCount.currentIndex=gi
+                    win.syncWorkflow(compareMode.checked?"comparison":"model",compareMode.checked?comparisonSignature:runSignature)
+                    var result=backend.stageModelSelection(taskKey,compareMode.checked?comparisonConfig():[{name:modelKey,params:singleConfig()}],compareMode.checked?comparisonMetrics:[],compareMode.checked,mode,Number(foldCount.currentText),Number(modelSeed.text),(mode==="walk"||mode==="sliding")?Number(gapCount.currentText):0,featureEnabled.checked?featureDraft.text:"",featureEnabled.checked?featureApproval:"")
+                    selectionFeedback=result.error||""
+                }
+                function selectVisibleModels(){var a=comparisonModels.slice();filteredTabular.forEach(function(m){if(a.indexOf(m.key)<0)a.push(m.key)});comparisonModels=a}
                 property var selectedSpec: filtered[algorithm.currentIndex] || null
                 readonly property bool sequenceSelected: !!selectedSpec&&selectedSpec.protocol==="sequence"
                 onSequenceSelectedChanged: if(!win.localeSwitching&&sequenceSelected&&showMultiTarget)showMultiTarget.checked=false
@@ -2028,7 +2043,7 @@ ApplicationWindow {
                 function comparisonValue(key,f){var p=comparisonParams[key]||{};return p[f.key]===undefined?f.default:p[f.key]}
                 function setComparisonValue(key,f,v){var next=Object.assign({},comparisonParams);var p=Object.assign({},next[key]||{});p[f.key]=v;next[key]=p;comparisonParams=next}
                 function comparisonConfig(){return comparisonModels.map(function(key){var spec=catalog.find(function(m){return m.key===key});var p={};spec.parameters.forEach(function(f){var v=comparisonValue(key,f);p[f.key]=f.kind==="choice"?v:Number(v)});if(modelPane.imbalanceActive)p.imbalance=modelPane.imbalanceConfig();return {name:key,params:p}})}
-                function comparisonValid(){return comparisonModels.every(function(key){var spec=catalog.find(function(m){return m.key===key});return spec&&spec.parameters.every(function(f){var v=comparisonValue(key,f);return f.kind==="choice"?f.choices.indexOf(v)>=0:String(v).trim()!==""&&isFinite(Number(v))&&Number(v)>=f.minimum&&Number(v)<=f.maximum&&(f.kind!=="integer"||Math.floor(Number(v))===Number(v))})})}
+                function comparisonValid(){return comparisonModels.every(function(key){var spec=catalog.find(function(m){return m.key===key});return spec&&(key!=="lgbm"||Number(comparisonValue(key,spec.parameters.find(function(f){return f.key==="num_leaves"})))<=Math.pow(2,Number(comparisonValue(key,spec.parameters.find(function(f){return f.key==="max_depth"})))))&&spec.parameters.every(function(f){var v=comparisonValue(key,f);return f.kind==="choice"?f.choices.indexOf(v)>=0:String(v).trim()!==""&&isFinite(Number(v))&&Number(v)>=f.minimum&&Number(v)<=f.maximum&&(f.kind!=="integer"||Math.floor(Number(v))===Number(v))})})}
                 function toggleChoice(items,key,checked){return checked?items.concat([key]):items.filter(function(x){return x!==key})}
                 property var modeKeys:["holdout","kfold","stratified","group","walk","test","stratified_group","sliding","monte_carlo","loo","repeated","nested"]
                 function valueFor(f){return values[f.key]===undefined?f.default:values[f.key]}
@@ -2060,12 +2075,16 @@ ApplicationWindow {
                 readonly property bool imbalanceActive: taskKey==="classification" && imbalanceMethod.currentIndex>0
                 function imbalanceConfig(){return {method:imbalanceKeys[imbalanceMethod.currentIndex],k_neighbors:(imbalanceK.currentIndex+1)}}
                 readonly property bool imbalanceValid: !imbalanceActive || (!featureEnabled.checked && validationMode.currentIndex!==11 && (compareMode.checked?comparisonModels.indexOf("dnn")<0:modelKey!=="dnn") && (imbalanceMethod.currentIndex===6 || ([3,4,6,7].indexOf(validationMode.currentIndex)<0 && !metadata.group_column && !metadata.timestamp_column && ["ordered","chronological"].indexOf(metadata.split_mode)<0)) && (imbalanceMethod.currentIndex!==6 || (compareMode.checked?comparisonModels.indexOf("knn")<0:modelKey!=="knn")))
-                function run(){
-                    notice=""
-                    win.syncWorkflow("model",runSignature)
+                function singleConfig(){
                     var cfg={}
                     for(var i=0;i<fields.length;i++){var f=fields[i];cfg[f.key]=f.kind==="choice"?valueFor(f):Number(valueFor(f))}
                     if(imbalanceActive)cfg.imbalance=imbalanceConfig()
+                    return cfg
+                }
+                function run(){
+                    notice=""
+                    win.syncWorkflow("model",runSignature)
+                    var cfg=singleConfig()
                     if(featureEnabled.checked){
                         if(!featureApproval || !featureCvSupported)return
                         backend.runFeatureModelConfigured(taskKey,modelKey,modeKeys[validationMode.currentIndex],Number(foldCount.currentText),Number(modelSeed.text),(validationMode.currentIndex===4||validationMode.currentIndex===7)?Number(gapCount.currentText):0,cfg,testConfirm.checked,featureDraft.text,featureApproval)
@@ -2179,24 +2198,28 @@ ApplicationWindow {
                                     Txt{text:t("Problem","Problem");color:muted}
                                     ScienceCombo{id:taskModel;objectName:"modelTask";model:[t("Regression","Regresyon"),t("Classification (binary / multiclass)","Sınıflandırma (ikili / çok sınıflı)")];Layout.fillWidth:true;enabled:!backend.modelBusy;onActivated:{familyFilter.currentIndex=0;modelSearch.text="";algorithm.currentIndex=0;modelPane.values=({})}}
                                 }
+                                ColumnLayout{Layout.fillWidth:true
+                                    Txt{text:t("Catalog filters","Katalog filtreleri");color:muted}
+                                    GridLayout{Layout.fillWidth:true;columns:modelPane.availableWidth>=900?2:1
+                                        ScienceCombo{id:familyFilter;objectName:"modelFamilyFilter";model:[t("All families","Tüm aileler"),t("Classical ML","Klasik ML"),t("Deep Learning","Derin öğrenme"),t("Linear","Doğrusal"),t("Kernel","Çekirdek"),t("Neighbors","Komşuluk"),t("Probabilistic","Olasılıksal"),t("Trees","Ağaçlar"),t("Ensembles","Topluluklar"),t("External boosting","Harici boosting"),t("Neural networks","Sinir ağları"),t("Sequence","Zamansal")];Layout.fillWidth:true;enabled:!backend.modelBusy;onActivated:if(!compareMode.checked){algorithm.currentIndex=-1;modelPane.values=({})}}
+                                        TextField{id:modelSearch;objectName:"modelSearchField";color:ink;placeholderTextColor:muted;Layout.preferredHeight:40;background:Rectangle{color:bg;border.color:edge;radius:7} placeholderText:t("Search models","Model ara");Layout.fillWidth:true;enabled:!backend.modelBusy;onTextEdited:if(!compareMode.checked){algorithm.currentIndex=-1;modelPane.values=({})}}
+                                    }
+                                }
                                 ColumnLayout{visible:!compareMode.checked;Layout.fillWidth:true
                                     Txt{text:t("Algorithm","Algoritma");color:muted}
-                                    GridLayout{Layout.fillWidth:true;columns:modelPane.availableWidth>=900?2:1
-                                        ScienceCombo{id:familyFilter;model:[t("All families","Tüm aileler"),t("Classical ML","Klasik ML"),t("Deep Learning","Derin öğrenme")];Layout.fillWidth:true;enabled:!backend.modelBusy;onActivated:{algorithm.currentIndex=-1;modelPane.values=({})}}
-                                        TextField{id:modelSearch;color:ink;background:Rectangle{color:bg;border.color:edge;radius:7} placeholderText:t("Search models","Model ara");Layout.fillWidth:true;enabled:!backend.modelBusy;onTextEdited:{algorithm.currentIndex=-1;modelPane.values=({})}}
-                                    }
                                     ScienceCombo{id:algorithm;objectName:"modelAlgorithm";model:modelPane.filtered.map(function(m){return m.label+(m.protocol==="sequence"?" (sequence)":"")});Layout.fillWidth:true;enabled:!backend.modelBusy;onActivated:{modelPane.values=({});testConfirm.checked=false;cnnConfirm.checked=false}}
                                 }
                             }
                             ThemeCheck{id:compareMode;objectName:"compareMode";visible:false;checked:false;onCheckedChanged:{if(checked&&validationMode.currentIndex===5)validationMode.currentIndex=0;if(checked&&showMultiTarget)showMultiTarget.checked=false} text:t("Compare multiple models","Birden fazla modeli karşılaştır");enabled:!backend.prepBusy}
                             ColumnLayout{visible:compareMode.checked;Layout.fillWidth:true
-                                RowLayout{Action{objectName:"featureSelectAll";text:t("Select all","Tümünü seç");enabled:!backend.prepBusy;onClicked:modelPane.comparisonModels=modelPane.modelKeys.slice()} Action{objectName:"featureClearAll";text:t("Clear all","Temizle");enabled:!backend.prepBusy;onClicked:modelPane.comparisonModels=[]}}
-                                Txt{text:t("Models","Modeller")+" ("+modelPane.comparisonModels.length+")";font.bold:true}
-                                GridLayout{Layout.fillWidth:true;columns:modelPane.availableWidth>700?3:1
-                                    Repeater{model:modelPane.catalog
-                                        ThemeCheck{required property var modelData;objectName:"compare_model_"+modelData.key;text:modelData.label;checked:modelPane.comparisonModels.indexOf(modelData.key)>=0;enabled:!backend.prepBusy;onClicked:modelPane.comparisonModels=modelPane.toggleChoice(modelPane.comparisonModels,modelData.key,checked)}
+                                RowLayout{Action{objectName:"featureSelectAll";text:t("Select visible","Görünenleri seç");enabled:!backend.prepBusy;onClicked:modelPane.selectVisibleModels()} Action{objectName:"featureClearAll";text:t("Clear all","Temizle");enabled:!backend.prepBusy;onClicked:modelPane.comparisonModels=[]}}
+                                Txt{Layout.fillWidth:true;wrapMode:Text.Wrap;text:t("Selected / visible","Seçili / görünür")+" · "+modelPane.comparisonModels.length+" / "+modelPane.filteredTabular.length;font.bold:true}
+                                GridLayout{Layout.fillWidth:true;columns:modelPane.availableWidth>850?3:modelPane.availableWidth>580?2:1
+                                    Repeater{model:modelPane.filteredTabular
+                                        ThemeCheck{required property var modelData;objectName:"compare_model_"+modelData.key;Layout.fillWidth:true;Layout.preferredWidth:1;text:modelData.label;checked:modelPane.comparisonModels.indexOf(modelData.key)>=0;enabled:!backend.prepBusy;onClicked:modelPane.comparisonModels=modelPane.toggleChoice(modelPane.comparisonModels,modelData.key,checked)}
                                     }
                                 }
+                                Txt{visible:modelPane.filteredTabular.length===0;Layout.fillWidth:true;wrapMode:Text.Wrap;color:muted;text:t("No tabular models match these filters. Existing selections are retained.","Bu filtrelerle eşleşen tabular model yok. Mevcut seçimler korunur.")}
                                 RowLayout{Action{text:t("Select all metrics","Tüm metrikler");enabled:!backend.prepBusy;onClicked:modelPane.comparisonMetrics=backend.comparisonMetrics(modelPane.taskKey)} Action{text:t("Clear metrics","Metrikleri temizle");enabled:!backend.prepBusy;onClicked:modelPane.comparisonMetrics=[]}}
                                 Txt{text:t("Metrics","Metrikler")+" ("+modelPane.comparisonMetrics.length+")";font.bold:true}
                                 GridLayout{Layout.fillWidth:true;columns:modelPane.availableWidth>700?3:1
@@ -2244,6 +2267,7 @@ ApplicationWindow {
                             Txt{visible:["xgb","lgbm","cat"].indexOf(modelPane.modelKey)>=0;text:t("CPU boosting · one thread · train-only objective history · no early stopping","CPU boosting · tek iş parçacığı · yalnız eğitim kaybı · erken durdurma yok");color:accent;Layout.fillWidth:true;wrapMode:Text.Wrap}
 
                             }
+                            Txt{visible:!compareMode.checked&&!!modelPane.selectedSpec;Layout.fillWidth:true;wrapMode:Text.Wrap;color:accent;text:modelPane.selectedSpec?(modelPane.selectedSpec.protocol==="sequence"?t("Chronological sequence","Kronolojik sekans"):t("Tabular · ","Tabular · ")+modelPane.selectedSpec.category+(modelPane.taskKey==="classification"?(modelPane.selectedSpec.multiclass_supported?t(" · Multiclass"," · Çok sınıflı"):t(" · Binary only"," · Yalnız ikili")):"")):""}
                             ColumnLayout{objectName:"singleMetricPanel";visible:!compareMode.checked;Layout.fillWidth:true
                                 Txt{text:t("Evaluation metrics","Değerlendirme metrikleri");font.bold:true;font.pixelSize:17}
                                 RowLayout{Layout.fillWidth:true
@@ -2283,13 +2307,25 @@ ApplicationWindow {
                                     Action{text:t("Assign exploratory roles","Keşif rollerini belirle");onClicked:{win.modelPage=false;win.hubTab=3;win.rolesPage=true}}
                                 }
                             }
-                            Action{objectName:"continueTraining";Layout.fillWidth:true;primary:true;text:t("Continue to Training","Eğitime Geç");enabled:!backend.prepBusy&&!backend.cnnBusy&&(compareMode.checked?modelPane.comparisonModels.length>0&&modelPane.comparisonMetrics.length>0&&modelPane.comparisonValid():modelPane.sequenceSelected?cnnPane.validParams():modelPane.validParameters());onClicked:win.openTraining(false)}
+                            Rectangle{Layout.fillWidth:true;Layout.preferredHeight:1;color:edge}
+                            ColumnLayout{Layout.fillWidth:true;visible:!showMultiTarget.checked&&(compareMode.checked||!modelPane.sequenceSelected)
+                                Txt{text:t("Candidate readiness","Aday hazırlığı");font.bold:true;font.pixelSize:17}
+                                Txt{Layout.fillWidth:true;wrapMode:Text.Wrap;color:modelPane.lockedSelection.validation_id?accent:hues[2];text:modelPane.lockedSelection.validation_id?t("Locked validation: ","Kilitli doğrulama: ")+modelPane.lockedSelection.mode+" · "+modelPane.lockedSelection.folds+t(" folds · seed "," fold · seed ")+modelPane.lockedSelection.seed:t("Approve the pipeline and validation protocol first.","Önce pipeline ve doğrulama protokolünü onaylayın.")}
+                                ScienceCombo{id:stageProtocolChoice;objectName:"stageProtocolChoice";Layout.fillWidth:true;model:[t("Approved CV","Onaylı CV"),t("Outer validation holdout","Dış doğrulama holdout")]}
+                                Txt{objectName:"modelCandidateReadiness";Layout.fillWidth:true;wrapMode:Text.Wrap;color:modelPane.stagedSelection.status==="READY"?accent:muted;text:modelPane.stagedSelection.status?modelPane.stagedSelection.status+" · "+modelPane.stagedSelection.candidate_ids.length+t(" candidates · "," aday · ")+modelPane.stagedSelection.minimum_training_rows+t(" minimum fitting rows"," minimum eğitim satırı")+" · "+modelPane.stagedSelection.mode+" · seed "+modelPane.stagedSelection.seed:t("No registered selection","Kayıtlı seçim yok")}
+                                Txt{Layout.fillWidth:true;wrapMode:Text.Wrap;color:muted;text:t("No fit or evaluation is performed here. Fold-local resource and data checks remain mandatory at training.","Burada fit veya değerlendirme yapılmaz. Eğitimde fold bazlı kaynak ve veri kontrolleri zorunludur.")}
+                                Action{objectName:"stageModelCandidates";Layout.fillWidth:true;text:t("Register READY candidates","READY adayları kaydet");enabled:!!modelPane.lockedSelection.validation_id&&!prepPane.dirty&&!backend.prepBusy&&!backend.busy&&!backend.scienceBusy&&(compareMode.checked?modelPane.comparisonModels.length>0&&modelPane.comparisonMetrics.length>0&&modelPane.comparisonValid():modelPane.validParameters());onClicked:modelPane.stageSelection()}
+                                Txt{visible:!!modelPane.selectionFeedback;Layout.fillWidth:true;wrapMode:Text.Wrap;color:hues[2];text:modelPane.selectionFeedback}
+                            }
+                            Txt{visible:!compareMode.checked&&modelPane.sequenceSelected;Layout.fillWidth:true;wrapMode:Text.Wrap;color:muted;text:t("Sequence CNN uses a separate chronological independent-test protocol, not tabular validation selection.","Zamansal CNN ayrı kronolojik bağımsız test protokolü kullanır; tabular doğrulama seçimine dahil değildir.")}
+                                                        Action{objectName:"continueTraining";Layout.fillWidth:true;primary:true;text:t("Continue to Training","Eğitime Geç");enabled:!backend.prepBusy&&!backend.cnnBusy&&(compareMode.checked?modelPane.comparisonModels.length>0&&modelPane.comparisonMetrics.length>0&&modelPane.comparisonValid():modelPane.sequenceSelected?cnnPane.validParams():modelPane.validParameters());onClicked:win.openTraining(false)}
 
                         }
                     }
                     Card{objectName:"trainingControls";visible:modelPane.tab===1&&(!modelPane.sequenceSelected||compareMode.checked);Layout.fillWidth:true;implicitHeight:trainCfg.implicitHeight+26
                         ColumnLayout{id:trainCfg;anchors.fill:parent;anchors.margins:13;spacing:9
                             Txt{text:t("Training configuration","Eğitim yapılandırması");font.bold:true;font.pixelSize:18}
+                            Txt{visible:!!modelPane.stagedSelection.status;Layout.fillWidth:true;wrapMode:Text.Wrap;color:muted;text:modelPane.stagedSelection.status==="READY"?t("READY selection · exact request reused; edits require fresh preflight.","READY seçim · aynı istek kullanılır; düzenlemeler yeni ön kontrol gerektirir."):t("Previous selection is stale.","Önceki seçim güncel değil.")}
                             Txt{Layout.fillWidth:true;wrapMode:Text.Wrap;text:compareMode.checked?t("Selected models: ","Seçili modeller: ")+modelPane.comparisonModels.map(function(k){var m=modelPane.catalog.find(function(v){return v.key===k});return m?m.label:k}).join(", "):t("Selected model: ","Seçili model: ")+(modelPane.selectedSpec?modelPane.selectedSpec.label:"—")}
                             GridLayout{Layout.fillWidth:true;columns:modelPane.availableWidth>700?2:1;columnSpacing:12
                                 ColumnLayout{Layout.fillWidth:true

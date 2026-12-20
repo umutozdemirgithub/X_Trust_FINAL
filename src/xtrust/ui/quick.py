@@ -21,6 +21,7 @@ from xtrust.application.data_roles import DataRoleRegistry
 from xtrust.application.provenance import make_provenance, chart_provenance
 from xtrust.application.scientific_audit import audit_receipt, export_receipt, attach_artifact, runtime_identity
 from xtrust.application.unified_catalog import unified_specs
+from xtrust.application.model_selection import ManualSelection, preflight as selection_preflight, locked_selection_protocol, catalog_metadata
 from xtrust.application.candidate_registry import CandidateRegistry, CHANNELS as CANDIDATE_CHANNELS
 from xtrust.application.comparison import compare, METRICS
 from xtrust.application.comparison_export import export_comparison
@@ -97,7 +98,7 @@ from xtrust.application.sequence_training import run_csv_sequence, normalize_ui_
 from xtrust.application.sequence_training import sequence_specs
 
 
-RELEASE_CANDIDATE = "HF06-H-CANDIDATE"
+RELEASE_CANDIDATE = "HF06-I-CANDIDATE"
 
 
 class Bridge(QObject):
@@ -113,6 +114,7 @@ class Bridge(QObject):
         super().__init__()
         self.workflow = Workflow()
         self.candidate_registry = CandidateRegistry()
+        self.manual_selection = ManualSelection()
         self.role_registry = DataRoleRegistry(self.workflow)
         self.protocol_registry = ProtocolRegistry(self.workflow)
         self.pipeline_registry = PipelineRegistry()
@@ -200,14 +202,22 @@ class Bridge(QObject):
             return str(exc)
         return "Aday kaydı kaydedildi" if turkish else "Candidate registry saved"
 
-    def _workflow_start(self, channel, configuration):
+    def _make_run(self, channel, configuration):
         upstream = self.provenance.get("prep", {}).get("run_id") if channel in ("model", "comparison", "validation", "science") else None
-        run = {**make_provenance(channel, self.data["sha256"], configuration, upstream), "runtime": runtime_identity()}
+        return {**make_provenance(channel, self.data["sha256"], configuration, upstream), "runtime": runtime_identity()}
+
+    def _workflow_start(self, channel, configuration):
+        run = self._make_run(channel, configuration)
         if channel in CANDIDATE_CHANNELS:
-            run["candidate_ids"] = self.candidate_registry.register_draft(run, self.workflow)
+            staged = self.manual_selection.take(run, self.candidate_registry, self.workflow)
+            if staged is not None:
+                run = staged
+            else:
+                run["candidate_ids"] = self.candidate_registry.register_draft(run, self.workflow)
             self.provenance[channel] = run
             try:
-                self.candidate_registry.ready(run, self.workflow)
+                if staged is None:
+                    self.candidate_registry.ready(run, self.workflow)
                 self.candidate_registry.queue(run, self.workflow)
                 self.workflow.start(channel)
                 self.candidate_registry.start(run, self.workflow)
@@ -966,17 +976,67 @@ class Bridge(QObject):
         from xtrust.application.feature_training import FeatureApproval
         self._run_comparison(task, models, metrics, mode, k, seed, gap, draft, FeatureApproval(snapshot))
 
+    def _selection_request(self, task, models, metrics, mode, k, seed, gap, comparison,
+                           feature_draft=None, feature_approval=None, test_confirmed=False):
+        if self.prep_result is None or self.explorer is None or self._any_busy() or not self.workflow.current("prep"):
+            raise ValueError("Current fitted dataset and idle workflow required")
+        roles = self.role_registry.require_model(self.data["sha256"], self.prep_result.manifest, self.prep_result.manifest.get("role_identity"))
+        protocol = self.protocol_registry.require(self.data["sha256"], roles.identity)
+        approval = self.pipeline_registry.require(self.prep_result, roles)
+        if mode=="test" and not test_confirmed:
+            raise ValueError("Independent test requires explicit confirmation.")
+        checked = selection_preflight(self.prep_result,protocol,task,models,mode,k,seed,gap,
+                     comparison=comparison,metrics=metrics,roles=roles,pipeline_registry=self.pipeline_registry,
+                     feature_draft=feature_draft,feature_approval=feature_approval)
+        config=dict(task=task,mode=mode,k=k,seed=seed,gap=gap,role_identity=roles.identity,
+                    validation_id=protocol.validation_id,split_id=protocol.split_id,pipeline_id=approval.identity,
+                    feature_draft=feature_draft,feature_approval_id=None if feature_approval is None else feature_approval.identity)
+        if comparison:
+            config.update(models=models,metrics=metrics)
+        else:
+            config.update(model=models[0]["name"],parameters=models[0].get("params",{}),test_confirmed=bool(test_confirmed))
+        return roles,protocol,config,checked
+
+    @Property("QVariantMap", notify=workflowChanged)
+    def selectionProtocol(self):
+        if self.pipelineStatus!="APPROVED" or not self.approvedProtocolId:
+            return {}
+        try:
+            roles=self.role_registry.current
+            protocol=self.protocol_registry.require(self.data["sha256"],roles.identity)
+            return locked_selection_protocol(protocol)
+        except (ValueError,TypeError,KeyError,AttributeError):
+            return {}
+
+    @Property("QVariantMap", notify=workflowChanged)
+    def stagedSelections(self):
+        return self.manual_selection.snapshot(self.workflow)
+
+    @Slot(str,"QVariantList","QVariantList",bool,str,int,int,int,str,str,result="QVariantMap")
+    def stageModelSelection(self,task,models,metrics,comparison,mode,k,seed,gap,draft,snapshot):
+        """Explicit no-fit manual candidate registration, not an execution slot."""
+        from xtrust.application.feature_training import FeatureApproval
+        try:
+            if mode in ("test","nested"):
+                raise ValueError("Only validation candidates can be staged")
+            feature_approval=FeatureApproval(snapshot) if snapshot else None
+            _,_,config,checked=self._selection_request(task,list(models),list(metrics),mode,k,seed,gap,
+                      comparison,draft or None,feature_approval)
+            channel="comparison" if comparison else "model"
+            run=self.manual_selection.stage(self._make_run(channel,config),checked,self.candidate_registry,self.workflow)
+            self.workflowChanged.emit()
+            return dict(status="READY",run_id=run["run_id"],candidate_ids=run["candidate_ids"],**checked)
+        except (ValueError,TypeError,KeyError,RuntimeError) as exc:
+            return dict(status="BLOCKED",error=str(exc))
+
     def _run_comparison(self, task, models, metrics, mode, k, seed, gap, draft=None, feature_approval=None):
         if not self.explorer or self.prep_result is None or self._any_busy() or not self.workflow.current("prep"):
             return
         try:
-            roles = self.role_registry.require_model(self.data["sha256"], self.prep_result.manifest, self.prep_result.manifest.get("role_identity"))
-            protocol = self.protocol_registry.require(self.data["sha256"], roles.identity)
-            approval = self.pipeline_registry.require(self.prep_result, roles)
-            training_plan(protocol, self.prep_result, mode, k, seed, gap)
+            roles,protocol,config,_=self._selection_request(task,list(models),list(metrics),mode,k,seed,gap,True,draft,feature_approval)
         except (ValueError, TypeError, KeyError) as exc:
-            self.lab_message = {"error": str(exc)}; self.prepChanged.emit(); return
-        self._lab_start(compare, (self.explorer.records, self.prep_result, task, list(models), list(metrics), mode, k, seed, gap, protocol, None if draft is None else (roles,self.pipeline_registry,draft,feature_approval)),dict(feature_draft=draft,feature_approval_id=None if feature_approval is None else feature_approval.identity,task=task,models=list(models),metrics=list(metrics),mode=mode,k=k,seed=seed,gap=gap,role_identity=roles.identity,validation_id=protocol.validation_id,split_id=protocol.split_id,pipeline_id=approval.identity))
+            self.lab_message={"error":str(exc)};self.prepChanged.emit();return
+        self._lab_start(compare,(self.explorer.records,self.prep_result,task,list(models),list(metrics),mode,k,seed,gap,protocol,None if draft is None else (roles,self.pipeline_registry,draft,feature_approval)),config)
 
     @Slot(str,result="QVariantList")
     def unifiedSpecs(self, task):
@@ -984,7 +1044,7 @@ class Bridge(QObject):
 
     @Slot(str,result="QVariantList")
     def modelSpecs(self,task):
-        return model_specs(task)
+        return [dict(m, **catalog_metadata(m["key"],task)) for m in model_specs(task)]
 
     @Slot(str,str,str,int,int,int,"QVariantMap",bool)
     def runModelConfigured(self,task,name,mode,k,seed,gap,params,test_confirmed):
@@ -1011,19 +1071,13 @@ class Bridge(QObject):
     def runModel(self,task,name,mode,k,seed,gap,param,test_confirmed,feature_draft=None,feature_approval=None):
         if self.prep_result is None or self.explorer is None or self._any_busy() or not self.workflow.current("prep"):return
         try:
-            roles = self.role_registry.require_model(self.data["sha256"], self.prep_result.manifest, self.prep_result.manifest.get("role_identity"))
-            protocol = self.protocol_registry.require(self.data["sha256"], roles.identity)
-            approval = self.pipeline_registry.require(self.prep_result, roles)
-            training_plan(protocol, self.prep_result, mode, k, seed, gap)
-        except (ValueError, TypeError, KeyError) as exc:
-            self.model_error = str(exc); self.modelChanged.emit(); return
-        if mode=="test" and not test_confirmed:
-            self.model_error="Independent test requires explicit confirmation."
-            self.modelChanged.emit();return
+            roles,protocol,config,_=self._selection_request(task,[dict(name=name,params=param)],[],mode,k,seed,gap,False,feature_draft,feature_approval,test_confirmed)
+        except (ValueError,TypeError,KeyError) as exc:
+            self.model_error=str(exc);self.modelChanged.emit();return
         self.model_result=None;self.model_summary={};self.model_error=""
         self.model_worker=LabThread(run_selected_experiment,(self.explorer.records,self.prep_result,roles,self.pipeline_registry,protocol,task,name,mode,k,seed,gap,param,feature_draft,feature_approval),self)
         try:
-            self._workflow_start("model",dict(task=task,model=name,mode=mode,k=k,seed=seed,gap=gap,parameters=param,role_identity=roles.identity,validation_id=protocol.validation_id,split_id=protocol.split_id,pipeline_id=approval.identity,feature_draft=feature_draft,feature_approval_id=None if feature_approval is None else feature_approval.identity,test_confirmed=bool(test_confirmed)))
+            self._workflow_start("model",config)
         except (ValueError, TypeError, KeyError, RuntimeError) as exc:
             self.model_worker.deleteLater(); self.model_worker=None
             self._model_failed(str(exc))

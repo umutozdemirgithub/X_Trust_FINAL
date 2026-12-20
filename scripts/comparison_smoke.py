@@ -74,8 +74,21 @@ def check():
                 assert item.property("checked"),name
             state["phase"]=3
         elif n==3:
+            obj("modelSearchField").setProperty("text","ridge")
+            selected=obj("modelPane").property("comparisonModels")
+            if hasattr(selected,"toVariant"):selected=selected.toVariant()
+            assert set(selected)=={"linear","ridge"}
+            obj("modelSearchField").setProperty("text","")
             field=obj("compare_param_ridge_alpha");assert field
             field.setProperty("text","2.5");assert QMetaObject.invokeMethod(field,"textEdited")
+            click("stageModelCandidates")
+            pending=bridge.stagedSelections.get("comparison",{})
+            assert pending.get("status")=="READY",pending
+            assert len(pending["candidate_ids"])==2 and not bridge.comparisonBusy
+            assert all(a["status"]=="READY" and not a["validation_evidence_current"] for a in bridge.modelCandidates)
+            state["staged_run_id"]=pending["run_id"]
+            click("stageModelCandidates")
+            assert len(bridge.modelCandidates)==2
             click("continueTraining")
             assert obj("runComparison").property("visible")
             click("runComparison");state["phase"]=4
@@ -84,6 +97,7 @@ def check():
             assert r["metrics"]==["MAE","RMSE","R²"]
             assert len(r["rows"])==2
             registered=bridge.modelCandidates
+            assert {a["run_id"] for a in registered}=={state["staged_run_id"]}
             assert len(registered)==2 and all(a["status"]=="CURRENT" and a["validation_evidence_current"] for a in registered)
             assert {a["candidate_id"] for a in registered}==set(r["provenance"]["candidate_ids"])
             assert {a["experiment_id"] for a in registered}=={e["id"] for e in r["experiments"]}

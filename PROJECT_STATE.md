@@ -38,3 +38,8 @@ HF06-G source development complete; combined physical Windows/EXE acceptance NOT
 Verified G13 source parent 33f55c61b687996d15633918588ff193e537829a / TREE 5638b28ee8aeb275b1f17c896a0d52634fb601ba; ZIP d955e17887328ecfaa2a2b75858748070ad973564e42cdd661986cb12bb958b3.
 Unified candidate metadata and lifecycle integrated with existing model, comparison, CNN/Sequence Arena and multi-target workers, separate validity and Arena roles. HPO/AutoML producer contracts only, no search implementation. See HF06_H_DEVELOPMENT_REPORT.md. Windows acceptance remains pending. Next HF06-I Model Selection.
 HF06-H definitive gate: 986 PASS, 1 SKIP, 4 WARNING, exit 0; 25/25 unified gates, 19/19 Qt/QML and 5/5 simulated scales. Physical Windows/EXE NOT_RUN. Evidence and tested manifest embedded.
+
+## Current development checkpoint: HF06-I-CANDIDATE (2026-12-20)
+HF06-H verified baseline HEAD 1095b3b8b26e9365071c93c49f3c07c9f14c9d3e / TREE 890e050703418ae71c12aae2a6d67a913e766b70; ZIP 6cd4f9f507f26e8baed125915eca9224a55e4f2337f2148a33d89444921c43db.
+Professional model discovery, filtered single/multi selection, train-only preflight, explicit READY stage and exact candidate handoff. See HF06_I_DEVELOPMENT_REPORT.md. Next HF06-J HPO/AutoML. Physical Windows/EXE remains NOT_RUN.
+HF06-I definitive gate: 1007 PASS, 1 SKIP, 4 WARNING, exit 0; 25/25 unified gates, 19/19 Qt/QML and 5/5 simulated scales. Physical Windows/EXE NOT_RUN. Evidence and tested manifest embedded.

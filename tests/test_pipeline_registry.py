@@ -56,10 +56,22 @@ def test_classical_ui_training_gate_static():
     import ast
     from pathlib import Path
     tree = ast.parse((Path(__file__).resolve().parents[1] / 'src/xtrust/ui/quick.py').read_text())
-    for name in ('runModel', '_run_comparison'):
-        fn = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == name)
-        calls = [n for n in ast.walk(fn) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == 'require' and isinstance(n.func.value, ast.Attribute) and n.func.value.attr == 'pipeline_registry']
+    # HF06-I centralizes the approved pipeline, roles and protocol checks.
+    # Every tabular execution or no-fit registration route must call the same
+    # gate before it creates a worker/READY record.
+    def function(name):
+        return next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == name)
+    for name in ('runModel', '_run_comparison', 'stageModelSelection'):
+        fn = function(name)
+        calls = [n for n in ast.walk(fn) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == '_selection_request' and isinstance(n.func.value, ast.Name) and n.func.value.id == 'self']
         assert len(calls) == 1
+        downstream = [n for n in ast.walk(fn) if isinstance(n, ast.Call) and ((isinstance(n.func, ast.Attribute) and n.func.attr in ('_lab_start','stage')) or (isinstance(n.func, ast.Name) and n.func.id == 'LabThread'))]
+        assert downstream and all(calls[0].lineno < d.lineno for d in downstream)
+    gate = function('_selection_request')
+    for registry, method in [('role_registry','require_model'), ('protocol_registry','require'), ('pipeline_registry','require')]:
+        calls = [n for n in ast.walk(gate) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == method and isinstance(n.func.value, ast.Attribute) and n.func.value.attr == registry]
+        assert len(calls) == 1
+    assert len([n for n in ast.walk(gate) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == 'selection_preflight']) == 1
 
 
 def test_comparison_ui_routes_share_gate():
