@@ -468,7 +468,7 @@
   "src/xtrust/science/torch_cnn.py": "13d17bd393b4aecccd9d333fa6f6b2e56dcf3d0267d01cdbf9272e66a7e2478d",
   "src/xtrust/science/torch_dnn.py": "df5bd2875aadbdb3b69e70bd8b85ec8a6a9e217885b1438d296668c08bb019ea",
   "src/xtrust/science/validation.py": "016936de3a6625aef6240c87bc3d83f4d55f052f74af09a1ec20be93c361ad58",
-  "src/xtrust/ui/Studio.qml": "a08992782cef0d83bdd4b9ff04e6b183a7cfd500d8a51e059272e8374de92d39",
+  "src/xtrust/ui/Studio.qml": "bff200f77fa5591545c52437d8c4fabe26d3825add52b7ffd29ec6486b9beeb2",
   "src/xtrust/ui/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
   "src/xtrust/ui/chart_export.py": "3f177bceb9940813e6f0aa316b66c178c9f89b65c79267e3c86f0028f0efd365",
   "src/xtrust/ui/data_hub.py": "745c8e1cb66009b3aa580dfe8e480370150ee90f78dee66308b29360734f5457",

@@ -1029,7 +1029,7 @@ ApplicationWindow {
                 onActiveChannelChanged: Qt.callLater(function(){sciencePane.autoCalculate()})
                 onCanCalculateChanged: if(canCalculate) Qt.callLater(function(){sciencePane.autoCalculate()})
                 function autoCalculate() {
-                    if (win.sciencePage && canCalculate && !d.column && win.workflow[activeChannel] !== "FAILED") calculate()
+                    if (win.sciencePage && canCalculate && win.workflow[activeChannel] !== "FAILED" && (!d.column || win.workflow[activeChannel] === "STALE")) calculate()
                 }
                 property var s: d.statistics || ({})
                 property var charts: d.charts || ({})
@@ -1090,6 +1090,7 @@ ApplicationWindow {
                             RowLayout { Layout.fillWidth: true
                                 ColumnLayout { Layout.fillWidth: true; Txt { text: t("Variable A","Değişken A"); color: muted } ScienceCombo { id: statA; objectName: "scienceVariableA"; model: cols; Layout.fillWidth: true; Layout.preferredWidth: 150; enabled: !backend.scienceBusy; currentIndex: { var types=p.types||[]; var first=types.indexOf("numeric"); return first>=0?first:0 } } }
                                 ColumnLayout { Layout.fillWidth: true; Txt { text: t("Variable B","Değişken B"); color: muted } ScienceCombo { id: statB; objectName: "scienceVariableB"; model: cols; Layout.fillWidth: true; Layout.preferredWidth: 150; enabled: !backend.scienceBusy; currentIndex: { var types=p.types||[]; var first=types.indexOf("numeric"); var second=types.indexOf("numeric",first+1); return second>=0?second:cols.length>1?1:0 } } }
+                                Action { objectName: "continuePreprocessing"; text: t("Continue to Preprocessing","Ön İşlemeye Geç"); primary: true; enabled: prepPane.rolesValid() && prepPane.selectionValid() && !!sciencePane.d.column && win.workflow[sciencePane.activeChannel]==="CURRENT" && sciencePane.canCalculate; onClicked: { win.sciencePage=false; win.prepPage=true; prepPane.tab=0; if(prepPane.contentItem)prepPane.contentItem.contentY=0 } }
                                 Action { objectName: "runScience"; text: backend.scienceBusy?t("Working…","Hesaplanıyor…"):t("Calculate","Hesapla"); primary: true; enabled: sciencePane.canCalculate; onClicked: sciencePane.calculate() }
                             }
                             RowLayout { Layout.fillWidth: true
@@ -1503,7 +1504,7 @@ ApplicationWindow {
                             Action{text:t("Continue to Training","Eğitime geç");enabled:!backend.prepBusy;onClicked:win.openTraining(false)}
                         }
                     }
-                    Action{objectName:"continuePreprocessing";visible:win.rolesPage;Layout.fillWidth:true;primary:true;text:t("Continue to Preprocessing","Ön İşlemeye Geç");enabled:prepPane.rolesValid()&&prepPane.selectionValid()&&!backend.prepBusy;onClicked:{win.rolesPage=false;win.prepPage=true;prepPane.tab=0;if(prepPane.contentItem)prepPane.contentItem.contentY=0}}
+                    Action{objectName:"continueDataAnalysis";visible:win.rolesPage;Layout.fillWidth:true;primary:true;text:t("Continue to Data Analysis","Veri Analizine Geç");enabled:prepPane.rolesValid()&&prepPane.selectionValid()&&!backend.prepBusy&&!backend.scienceBusy&&!backend.busy;onClicked:{prepPane.publishRoles();win.openScience(0)}}
                     Card{visible:!win.rolesPage;Layout.fillWidth:true;implicitHeight:roleSummary.implicitHeight+24
                         ColumnLayout{id:roleSummary;anchors.fill:parent;anchors.margins:12;spacing:6
                             Txt{Layout.fillWidth:true;wrapMode:Text.Wrap;text:t("Target: ","Hedef: ")+targetBox.currentText+" · "+prepPane.selectedFeatures().length+t(" predictors"," girdi")+" · "+t("Timestamp: ","Zaman: ")+timestampBox.currentText+" · "+t("Group: ","Grup: ")+groupBox.currentText}
