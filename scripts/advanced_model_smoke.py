@@ -24,6 +24,19 @@ def obj(n):
             if result:return result
     return find(root.contentItem())
 def click(n):assert obj(n).property("enabled"),n;assert QMetaObject.invokeMethod(obj(n),"clicked")
+def ensure_protocol(classification=False, folds_index=2):
+    if bridge.pipelineStatus!="APPROVED":
+        click("approvePipeline")
+        assert bridge.pipelineStatus=="APPROVED",bridge.prepError
+        obj("cvMode").setProperty("currentIndex",1 if classification else 0)
+        obj("cvK").setProperty("currentIndex",folds_index)
+        click("createValidation")
+        return False
+    if not bridge.approvedProtocolId:
+        assert bridge.validationReady,bridge.labSummary
+        click("approveValidation")
+        assert bridge.approvedProtocolId
+    return True
 def prep(classification=False):
     root.setProperty("modelPage",False);root.setProperty("prepPage",True);obj("prepTarget").setProperty("currentIndex",4)
     if classification:obj("prepMode").setProperty("currentIndex",2)
@@ -56,7 +69,9 @@ def check():
         if n==0:
             assert bridge.profile["rows"]==160;prep();state["phase"]=1
         elif n==1:
-            assert bridge.prepSummary,bridge.prepError;model();state["phase"]=2
+            assert bridge.prepSummary,bridge.prepError
+            if not ensure_protocol():return
+            model();state["phase"]=2
         elif n==2:
             assert bridge.modelSummary,bridge.modelError
             assert bridge.modelSummary["model"]=="rf"
@@ -79,7 +94,9 @@ def check():
             assert not bridge.modelSummary and not bridge.modelHistory
             prep(True);state["phase"]=5
         elif n==5:
-            assert bridge.prepSummary,bridge.prepError;model(True);state["phase"]=6
+            assert bridge.prepSummary,bridge.prepError
+            if not ensure_protocol(True):return
+            model(True);state["phase"]=6
         elif n==6:
             assert bridge.modelSummary,bridge.modelError
             assert bridge.modelSummary["model"]=="svm"
@@ -88,7 +105,7 @@ def check():
             assert bridge.modelSummary["metrics"]["Log Loss"] is None
             assert bridge.modelSummary["prediction_preview"][0]["decision_score"] is not None
             obj("modelPane").setProperty("tab",3)
-            root.setProperty("dark",False);root.setProperty("turkish",True)
+            root.setProperty("dark",False);click("toggleStudioLanguage")
             state["phase"]=7
         else:
             if "--capture" in sys.argv:root.grabWindow().save("/tmp/xtrust_advanced_classification.png")

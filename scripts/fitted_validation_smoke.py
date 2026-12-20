@@ -19,7 +19,10 @@ state={"phase":0}
 def obj(n):return root.findChild(QObject,n)
 def click(n):assert QMetaObject.invokeMethod(obj(n),"clicked")
 def add(j,m):
-    obj("prepFeature").setProperty("currentIndex",j);obj("prepMethod").setProperty("currentIndex",m);click("prepAdd")
+    obj("prepFeature").setProperty("currentIndex",j)
+    keys=obj("preprocessingPane").property("visibleMethods").toVariant()
+    obj("prepMethod").setProperty("currentIndex",next(i for i,v in enumerate(keys) if v[0]==m))
+    assert obj("prepAdd").property("enabled"),m;click("prepAdd")
 def check():
     try:
         if bridge.busy or bridge.prepBusy:return
@@ -29,7 +32,7 @@ def check():
             root.setProperty("prepPage",True);pane=obj("preprocessingPane");pane.setProperty("tab",1)
             obj("prepTarget").setProperty("currentIndex",7);obj("prepMode").setProperty("currentIndex",3);obj("prepTimestamp").setProperty("currentIndex",1)
             obj("prepPredictor").setProperty("currentIndex",3);obj("prepPredictor2").setProperty("currentIndex",5)
-            add(2,12);add(2,3);add(5,10)
+            add(2,"knn");add(2,"standard");add(5,"onehot")
             click("runPreprocessing");state["phase"]=1
         elif p==1:
             m=bridge.prepSummary

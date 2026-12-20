@@ -6,7 +6,7 @@ ApplicationWindow {
     id: win
     visible: true
     width: 1440; height: 900; minimumWidth: 760; minimumHeight: 650
-    title: "X-Trust | Research Studio — HF06-G12-CANDIDATE"
+    title: "X-Trust | Research Studio — "+backend.releaseCandidate
     property bool workflowReady: false
     property bool localeSwitching: false
     function toggleLocale() {
@@ -2613,10 +2613,10 @@ ApplicationWindow {
                         }
                     }
                     Item { Layout.fillHeight: true }
-                    Txt { text: "HF06-G12-CANDIDATE · AURORA"; color: muted; font.pixelSize: 12 }
+                    Txt { text: backend.releaseCandidate+" · AURORA"; color: muted; font.pixelSize: 12 }
                 }
             }
         }
-        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 30; color: panel; Txt { anchors.verticalCenter: parent.verticalCenter; x: 14; text: "●  X-Trust PREMIUM  /  HF06-G12-CANDIDATE  /  CPU "+(telemetry.cpu===undefined?"—":telemetry.cpu+"%")+"   RAM "+(telemetry.ram===undefined?"—":telemetry.ram+"%")+"   APP "+(telemetry.app===undefined?"—":telemetry.app+" MiB"); color: muted; font.pixelSize: 12 } }
+        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 30; color: panel; Txt { anchors.verticalCenter: parent.verticalCenter; x: 14; text:  "●  X-Trust PREMIUM  /  "+backend.releaseCandidate+"  /  CPU "+(telemetry.cpu===undefined?"—":telemetry.cpu+"%")+"   RAM "+(telemetry.ram===undefined?"—":telemetry.ram+"%")+"   APP "+(telemetry.app===undefined?"—":telemetry.app+" MiB"); color: muted; font.pixelSize: 12 } }
     }
 }

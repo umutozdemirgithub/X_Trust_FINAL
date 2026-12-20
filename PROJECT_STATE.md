@@ -28,3 +28,8 @@ G11 source lineage, paired train-only audit/plots/export, searchable ordered edi
 ## Current development checkpoint: HF06-G12-SCIENTIFIC-ADVISOR-PROVENANCE-CANDIDATE (2026-12-20)
 Verified G11 HEAD 9e7569c1feb8382628cb81aad3c431086d3856a3, TREE 487aa07efcbce8ac0f494cbcea1e2e9d221b2f73, ZIP SHA-256 c790c0d86bce7a5553016cfcaf449376c57669d4685b6b66731ffff4c233311a; 574/574 source manifest.
 Training-only scientific advice, current run ledger, explicit artifact and runtime provenance, advanced report provenance, stale export guard and read-only audit JSON. Regression 957 PASS, 1 SKIP, 4 WARNING. See HF06_G12_DEVELOPMENT_REPORT.md. Physical Windows/EXE remains pending. Next G13 Consolidation & Regression.
+
+## Current development checkpoint: HF06-G13-CONSOLIDATED-CANDIDATE (2026-12-20)
+Verified G12 HEAD bd2d9231b42c9c42164839fb25aaafa2f396e62a, TREE d8377498e690a1a295edafe69b801d6c7a83e81b; ZIP SHA-256 82175a4ebba9d495f6b5b2df6be0683efdf8f9c8cb45f1a8677c1afea8a6a984, 608/608 manifest and 609/609 Git blobs.
+G13 consolidated: 963 PASS, 1 SKIP (Windows kernel), 4 WARNING, exit 0; 24/24 unified source gates, 18/18 QML scenarios, 5/5 simulated Qt startup scales. Fixed stale packaged release identity and repaired obsolete smoke configurations without loosening scientific gates. See HF06_G13_DEVELOPMENT_REPORT.md, HF06_G13_PHYSICAL_CHECKLIST.md and evidence/HF06_G13_*.
+HF06-G source development complete; combined physical Windows/EXE acceptance NOT_RUN; remaining HF06 H–U development as originally specified. Do not mark product accepted.

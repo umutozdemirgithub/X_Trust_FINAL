@@ -96,6 +96,9 @@ from xtrust.application.sequence_training import run_csv_sequence, normalize_ui_
 from xtrust.application.sequence_training import sequence_specs
 
 
+RELEASE_CANDIDATE = "HF06-G13-CANDIDATE"
+
+
 class Bridge(QObject):
     workflowChanged = Signal()
     cnnChanged = Signal()
@@ -143,6 +146,10 @@ class Bridge(QObject):
         self.timer.timeout.connect(self.sample)
         psutil.cpu_percent(None)
         self.timer.start(1000)
+
+    @Property(str, constant=True)
+    def releaseCandidate(self):
+        return RELEASE_CANDIDATE
 
     @Property("QVariantMap", notify=workflowChanged)
     def workflowStatus(self):
@@ -1181,14 +1188,26 @@ def main():
     engine.load(str(Path(__file__).with_name('Studio.qml')))
     if not engine.rootObjects():
         return 1
-    if "--startup-smoke" in sys.argv:
+    if "--startup-smoke" in sys.argv or "--startup-smoke-report" in sys.argv:
         root = engine.rootObjects()[0]
         def check_startup():
-            required = ("preprocessingPane", "modelPane", "cnnTrainingPane")
-            ok = (root.property("visible") and root.property("workflowReady")
-                  and "HF06-G11-CANDIDATE" in root.property("title")
-                  and all(root.findChild(QObject, name) is not None for name in required)
-                  and set(bridge.workflowStatus.values()) == {"NOT_RUN"})
+            required = ("preprocessingPane", "modelPane", "cnnTrainingPane", "scientificAuditPanel")
+            report = dict(release=RELEASE_CANDIDATE, visible=bool(root.property("visible")),
+                          workflow_ready=bool(root.property("workflowReady")), title=root.property("title"),
+                          required_objects={name:root.findChild(QObject,name) is not None for name in required},
+                          workflow_status=bridge.workflowStatus, width=root.width(), height=root.height(),
+                          minimum_width=root.minimumWidth(), minimum_height=root.minimumHeight(),
+                          device_pixel_ratio=root.devicePixelRatio())
+            ok = (report["visible"] and report["workflow_ready"] and RELEASE_CANDIDATE in report["title"]
+                  and all(report["required_objects"].values()) and set(report["workflow_status"].values()) == {"NOT_RUN"}
+                  and report["width"] >= report["minimum_width"] and report["height"] >= report["minimum_height"])
+            if "--startup-smoke-report" in sys.argv:
+                try:
+                    path = Path(sys.argv[sys.argv.index("--startup-smoke-report")+1])
+                    with path.open("x", encoding="utf-8") as f:
+                        json.dump(report, f, indent=2, allow_nan=False)
+                except (OSError, IndexError, ValueError):
+                    app.exit(4);return
             app.exit(0 if ok else 2)
         QTimer.singleShot(1000, check_startup)
         QTimer.singleShot(15000, lambda: app.exit(3))

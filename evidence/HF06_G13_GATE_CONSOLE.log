@@ -1,0 +1,26 @@
+source_manifest PASS
+architecture PASS
+lock PASS
+environment PASS
+regression PASS
+startup_matrix PASS
+qml_smoke PASS
+preprocessing_smoke PASS
+advanced_preprocessing_smoke PASS
+fitted_validation_smoke PASS
+feature_selection_smoke PASS
+science_smoke PASS
+chart_smoke PASS
+model_training_smoke PASS
+advanced_model_smoke PASS
+boosting_smoke PASS
+comparison_smoke PASS
+combo_interaction_smoke PASS
+imbalance_qml_smoke PASS
+temporal_qml_smoke PASS
+modes_qml_smoke PASS
+studio_qml_smoke PASS
+scientific_audit_qml_smoke PASS
+cnn_workflow_smoke PASS
+{"integrity": "PASS", "automated_status": "PASS", "target": "source", "physical_acceptance": "PENDING_INDEPENDENT_REVIEW"}
+Evidence: /workspace/scratch/bcdbad4a98c7/g13_gate_evidence.zip

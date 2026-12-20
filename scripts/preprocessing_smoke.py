@@ -38,7 +38,7 @@ def check():
             assert QMetaObject.invokeMethod(obj("prepAdd"),"clicked")
             method.setProperty("currentIndex",3)
             assert QMetaObject.invokeMethod(obj("prepAdd"),"clicked")
-            feature.setProperty("currentIndex",6);method.setProperty("currentIndex",10)
+            feature.setProperty("currentIndex",6);keys=pane.property("visibleMethods").toVariant();method.setProperty("currentIndex",next(i for i,v in enumerate(keys) if v[0]=="onehot"))
             assert QMetaObject.invokeMethod(obj("prepAdd"),"clicked")
             assert QMetaObject.invokeMethod(obj("runPreprocessing"),"clicked")
             assert bridge.prepBusy or bridge.prepSummary

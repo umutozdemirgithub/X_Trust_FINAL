@@ -4,7 +4,8 @@ import struct
 import tempfile
 from pathlib import Path
 from PySide6.QtCore import QObject, QUrl, QTimer, QMetaObject, Q_RETURN_ARG, Q_ARG
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QFileDialog
+from unittest.mock import patch
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtQuick import QQuickWindow
 from xtrust.ui.quick import Bridge
@@ -24,31 +25,43 @@ root.setProperty("height",900)
 state={"phase":0}
 def visible_plot(kind):
     return next(i for i in root.findChildren(QObject,"scientificPlot") if i.property("visible") and i.property("kind")==kind)
+def obj(n):return root.findChild(QObject,n)
+def click(n):
+    assert obj(n).property("enabled"),n
+    assert QMetaObject.invokeMethod(obj(n),"clicked")
 def check():
     try:
         phase=state["phase"]
-        if bridge.busy or bridge.scienceBusy:
+        if bridge.busy or bridge.scienceBusy or bridge.prepBusy:
             return
         if phase==0:
-            assert bridge.profile.get("rows")==6
-            root.setProperty("sciencePage",True)
-            root.findChild(QObject,"scienceVariableA").setProperty("currentIndex",1)
-            root.findChild(QObject,"scienceVariableB").setProperty("currentIndex",3)
-            assert QMetaObject.invokeMethod(root.findChild(QObject,"runScience"),"clicked")
-            state["phase"]=1
+            assert bridge.profile.get("rows")==160
+            root.setProperty("rolesPage",True)
+            obj("prepTarget").setProperty("currentIndex",4)
+            click("continuePreprocessing");click("runPreprocessing");state["phase"]=-2
+        elif phase==-2:
+            assert bridge.prepSummary,bridge.prepError
+            click("approvePipeline");obj("cvMode").setProperty("currentIndex",0);obj("cvK").setProperty("currentIndex",1)
+            click("createValidation");state["phase"]=-1
+        elif phase==-1:
+            assert bridge.validationReady;click("approveValidation")
+            root.setProperty("prepPage",False);root.setProperty("sciencePage",True)
+            obj("scienceVariableA").setProperty("currentIndex",1)
+            obj("scienceVariableB").setProperty("currentIndex",3)
+            click("runScience");state["phase"]=1
         elif phase==1:
-            assert bridge.science.get("chartMeta")
+            assert bridge.science.get("chartMeta"),bridge.scienceError
             root.setProperty("scienceTab",3)
             state["phase"]=2
         elif phase==2:
             scatter=visible_plot("scatter")
             hits=scatter.property("hits").toVariant()
-            assert len(hits)==5
+            assert len(hits)==len(bridge.science["charts"]["scatter"]) and hits
             h=hits[0]
             assert QMetaObject.invokeMethod(scatter,"selectAt",Q_ARG("QVariant",h["x"]),Q_ARG("QVariant",h["y"]))
-            assert "Temperature" in scatter.property("selected").toVariant()["caption"]
+            assert scatter.property("selected").toVariant()["caption"]
             heat=visible_plot("heat")
-            assert len(heat.property("hits").toVariant())==16
+            assert len(heat.property("hits").toVariant())==len(bridge.science["matrixLabels"])**2
             with tempfile.TemporaryDirectory() as td:
                 path=Path(td)/"plot.png"
                 url=QMetaObject.invokeMethod(scatter,"pngData",Q_RETURN_ARG("QVariant"))
@@ -63,12 +76,12 @@ def check():
             assert scatter.property("height")>state["height"]
             scatter.setProperty("expanded",False)
             root.setProperty("dark",False)
-            root.setProperty("turkish",True)
+            click("toggleStudioLanguage")
             root.setProperty("scienceTab",2)
             state["phase"]=4
         else:
             hist=visible_plot("bar")
-            assert len(hist.property("hits").toVariant())==3
+            assert len(hist.property("hits").toVariant())==len(bridge.science["charts"]["hist"])
             assert hist.property("heading")=="Histogram"
             assert bridge.workflowStatus["science"]=="CURRENT"
             assert hist.property("exportReady")
@@ -84,7 +97,7 @@ def check():
     except Exception as exc:
         print("ADVANCED CHART QML SMOKE FAIL:",repr(exc))
         app.exit(1)
-bridge.load(QUrl.fromLocalFile(str(base/"DATA_HUB_DEMO.csv")))
+bridge.load(QUrl.fromLocalFile(str(base/"MODEL_REGRESSION_DEMO.csv")))
 timer=QTimer()
 timer.timeout.connect(check)
 timer.start(400)

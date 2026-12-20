@@ -20,7 +20,9 @@ state={"phase":0}
 def obj(name):return root.findChild(QObject,name)
 def add(feature,method):
     obj("prepFeature").setProperty("currentIndex",feature)
-    obj("prepMethod").setProperty("currentIndex",method)
+    keys=obj("preprocessingPane").property("visibleMethods").toVariant()
+    obj("prepMethod").setProperty("currentIndex",next(i for i,v in enumerate(keys) if v[0]==method))
+    assert obj("prepAdd").property("enabled"),method
     assert QMetaObject.invokeMethod(obj("prepAdd"),"clicked")
 def check():
     try:
@@ -32,7 +34,7 @@ def check():
             obj("prepMode").setProperty("currentIndex",2)
             pane=obj("preprocessingPane");pane.setProperty("tab",1)
             obj("prepPredictor").setProperty("currentIndex",3)
-            add(1,12);add(1,13);add(2,14)
+            add(1,"knn");add(1,"boxcox");add(2,"yeojohnson")
             assert QMetaObject.invokeMethod(obj("runPreprocessing"),"clicked")
             state["phase"]=1
         elif state["phase"]==1:
@@ -62,7 +64,7 @@ def check():
                 assert pane.property("dirty")
             pane.setProperty("steps",[])
             obj("prepMode").setProperty("currentIndex",1)
-            add(4,17)
+            add(4,"interpolate")
             assert QMetaObject.invokeMethod(obj("runPreprocessing"),"clicked")
             state["phase"]=4
         else:

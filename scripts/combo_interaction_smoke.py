@@ -119,3 +119,8 @@ assert not require_item('cnnParameterPanel').property('visible')
 assert require_item('cnnTrainingPane').property('target')==selected-1
 print('MODEL SELECTION / TRAINING ROUTES PASS',flush=True)
 print('COMBO INTERACTION SMOKE PASS')
+
+root.close()
+app.processEvents()
+del root
+del engine

@@ -1,0 +1,26 @@
+{
+  "release": "HF06-G13-CANDIDATE",
+  "visible": true,
+  "workflow_ready": true,
+  "title": "X-Trust | Research Studio \u2014 HF06-G13-CANDIDATE",
+  "required_objects": {
+    "preprocessingPane": true,
+    "modelPane": true,
+    "cnnTrainingPane": true,
+    "scientificAuditPanel": true
+  },
+  "workflow_status": {
+    "prep": "NOT_RUN",
+    "model": "NOT_RUN",
+    "comparison": "NOT_RUN",
+    "cnn": "NOT_RUN",
+    "multi": "NOT_RUN",
+    "validation": "NOT_RUN",
+    "science": "NOT_RUN"
+  },
+  "width": 1440,
+  "height": 900,
+  "minimum_width": 760,
+  "minimum_height": 650,
+  "device_pixel_ratio": 1.0
+}

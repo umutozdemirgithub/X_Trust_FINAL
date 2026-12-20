@@ -26,6 +26,19 @@ def obj(n):
             if result:return result
     return find(root.contentItem())
 def click(n):assert obj(n).property("enabled"),n;assert QMetaObject.invokeMethod(obj(n),"clicked")
+def ensure_protocol(classification=False, folds_index=2):
+    if bridge.pipelineStatus!="APPROVED":
+        click("approvePipeline")
+        assert bridge.pipelineStatus=="APPROVED",bridge.prepError
+        obj("cvMode").setProperty("currentIndex",1 if classification else 0)
+        obj("cvK").setProperty("currentIndex",folds_index)
+        click("createValidation")
+        return False
+    if not bridge.approvedProtocolId:
+        assert bridge.validationReady,bridge.labSummary
+        click("approveValidation")
+        assert bridge.approvedProtocolId
+    return True
 def prep(classification=False):
     root.setProperty("modelPage",False);root.setProperty("prepPage",True);obj("prepTarget").setProperty("currentIndex",4)
     if classification:obj("prepMode").setProperty("currentIndex",2)
@@ -42,6 +55,7 @@ def check():
             assert bridge.profile["rows"]==160;prep();state["phase"]=1
         elif n==1:
             assert bridge.prepSummary,bridge.prepError
+            if not ensure_protocol(folds_index=1):return
             root.setProperty("prepPage",False);root.setProperty("modelPage",True)
             obj("modelPane").setProperty("tab",0)
             obj("modelTask").setProperty("currentIndex",0)
@@ -89,6 +103,8 @@ def check():
             with patch.object(QFileDialog,"getSaveFileName",side_effect=AssertionError("stale comparison opened dialog")):
                 assert not bridge.exportComparison(False,"json")
             obj("modelPane").setProperty("tab",1)
+            obj("modelSeed").setProperty("text","42")
+            assert bridge.workflowStatus["comparison"]=="STALE"
             click("runComparison");bridge.cancelComparison();state["phase"]=6
         else:
             assert bridge.labSummary.get("kind")!="comparison", "Cancelled result published"
