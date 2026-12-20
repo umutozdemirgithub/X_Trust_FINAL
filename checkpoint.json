@@ -1,0 +1,87 @@
+{
+  "project": "X-Trust v1.0.0 PREMIUM FINAL",
+  "phase": "HF06-G13",
+  "status": "CANDIDATE",
+  "date": "2026-12-20",
+  "git_sha": "33f55c61b687996d15633918588ff193e537829a",
+  "git_tree": "5638b28ee8aeb275b1f17c896a0d52634fb601ba",
+  "git_branch": "checkpoint/hf06-g13-consolidated-candidate",
+  "git_parent_sha": "bd2d9231b42c9c42164839fb25aaafa2f396e62a",
+  "github_blob_match": {
+    "matched": 624,
+    "total": 624
+  },
+  "source_manifest": {
+    "sha256": "ea967cf422a035fe8bfc76133a6a1d3249b3679c1a90d69b1bbcfa88d0423d09",
+    "entries": 623
+  },
+  "drive_artifacts": [
+    {
+      "name": "X_TRUST_HF06_G13_CONSOLIDATED_CANDIDATE.zip",
+      "id": "1Z0oMkPpDajbuxMtok4H_rrCftsfNVly1",
+      "bytes": 1234010,
+      "sha256": "d955e17887328ecfaa2a2b75858748070ad973564e42cdd661986cb12bb958b3",
+      "parent_id": "1mtsAMrUXPSTA7jDZu7GJbpa7j_e1F-Oh",
+      "verification": "Drive SHA-256 metadata matches local bytes"
+    },
+    {
+      "name": "X_TRUST_HF06_G13_CONSOLIDATED_CANDIDATE.sha256",
+      "id": "1Ct6XHp8i6NjF4AbAi5jhrqbFb_rNaKmG",
+      "bytes": 110,
+      "sha256": "0b912bb46cb7310bc1a82189b643f223ce224999986acb4aceaa7ee4b1d4ba80",
+      "parent_id": "1mtsAMrUXPSTA7jDZu7GJbpa7j_e1F-Oh",
+      "verification": "Drive SHA-256 metadata matches local bytes"
+    }
+  ],
+  "acceptance": {
+    "backend": {
+      "pass": 963,
+      "skip": 1,
+      "warning": 4,
+      "fail": 0,
+      "exit_code": 0
+    },
+    "unified": {
+      "pass": 24,
+      "total": 24
+    },
+    "qml": {
+      "pass": 18,
+      "total": 18
+    },
+    "simulated_dpi": {
+      "pass": 5,
+      "total": 5
+    },
+    "platform": "Linux",
+    "python": "3.12.16",
+    "pyside6": "6.8.3",
+    "gate_input_manifest_sha256": "a5c53ee0f71d3448d4dbe4508781697d473eb30da8b329a2308af99ec9d677d8",
+    "windows_exe": "NOT_RUN",
+    "physical_windows": "PENDING_HF06_S",
+    "quality_score": "NOT_RATED"
+  },
+  "known_risks": [
+    "Windows kernel Job Object test skipped",
+    "Four existing MLP convergence warnings",
+    "Windows native build and physical human review pending",
+    "Automated evidence input manifest differs from delivery manifest only by documentation and embedded evidence; executable/test source bytes unchanged."
+  ],
+  "next_step": "HF06-H — Unified Model Candidate Registry and lifecycle",
+  "remaining_plan": [
+    "H Unified Model Candidate Registry and lifecycle",
+    "I Model Selection",
+    "J HPO and AutoML",
+    "K Training Studio",
+    "L Model Arena and Champion/Challenger",
+    "M Contextual Smart Advisor",
+    "N Workflow State, STALE, provenance and leakage",
+    "O Responsive AURORA Ultra HD",
+    "P Scientific reporting and graphics export",
+    "Q Full regression, architecture and QML interactions",
+    "R Single clean Windows acceptance package",
+    "S Physical acceptance",
+    "T GitHub and Drive synchronization",
+    "U E02 Freeze"
+  ]
+}
