@@ -1,0 +1,76 @@
+{
+  "project": "X-Trust v1.0.0 PREMIUM FINAL",
+  "phase": "HF06-J",
+  "status": "CANDIDATE",
+  "date": "2026-12-20",
+  "git_sha": "31f2f79388a6c8fc31f4f9aa2107a43ca54e1612",
+  "git_tree": "03fa41769b4e897de5436b9c1936d6cc944a4883",
+  "git_branch": "checkpoint/hf06-j-hpo-automl",
+  "git_parent_sha": "832fe50bebf0d87acc3144a19b630a3d14ce57d0",
+  "github_blob_match": {
+    "matched": 648,
+    "total": 648
+  },
+  "source_manifest": {
+    "sha256": "c3bec8d20502ddf4644ffb32e9573e1594d737a894d69ea3a798cb5cb74a6bdc",
+    "entries": 647
+  },
+  "drive_artifacts": [
+    {
+      "name": "X_TRUST_HF06_J_HPO_AUTOML_CONSOLIDATED_CANDIDATE.zip",
+      "id": "198PIm39SNK_JjPrI4oDZkiV81i7Yrvts",
+      "bytes": 2045859,
+      "sha256": "e8338476666ff1800776a668b43836d5a7e743a8432ec14fdb0b9674bcce1320",
+      "parent_id": "1mtsAMrUXPSTA7jDZu7GJbpa7j_e1F-Oh",
+      "verification": "Drive SHA-256 metadata matches local bytes",
+      "url": "https://drive.google.com/file/d/198PIm39SNK_JjPrI4oDZkiV81i7Yrvts/view?usp=drivesdk"
+    },
+    {
+      "name": "X_TRUST_HF06_J_HPO_AUTOML_CONSOLIDATED_CANDIDATE.sha256",
+      "id": "1pH2CgfvyeZ6PdGP7Oo1V7dRd33QTAI6_",
+      "bytes": 119,
+      "sha256": "e1fe465a628649203652ad1876375e5053b7ca9e0f386b81fa646c42fb6ed6b0",
+      "parent_id": "1mtsAMrUXPSTA7jDZu7GJbpa7j_e1F-Oh",
+      "verification": "Drive SHA-256 metadata matches local bytes",
+      "url": "https://drive.google.com/file/d/1pH2CgfvyeZ6PdGP7Oo1V7dRd33QTAI6_/view?usp=drivesdk"
+    }
+  ],
+  "acceptance": {
+    "backend": {
+      "skip": 1,
+      "warning": 4,
+      "fail": 0,
+      "exit_code": 0,
+      "pass": 1033
+    },
+    "unified": {
+      "pass": 26,
+      "total": 26
+    },
+    "qml": {
+      "pass": 20,
+      "total": 20
+    },
+    "simulated_dpi": {
+      "pass": 5,
+      "total": 5
+    },
+    "additional_locale_search": "PASS_TR_LIGHT",
+    "platform": "Linux",
+    "python": "3.12.16",
+    "pyside6": "6.8.3",
+    "gate_input_manifest_sha256": "e49255d6832bed701466d503b5d424625652d9f447565e46dffd865825f0b668",
+    "gate_input_entries": 643,
+    "evidence_sha256": "82ab9d51c7b0a0246b2ab99bb8cf37f7df6167956a8141db0b5ebc091c7d7f9b",
+    "windows_exe": "NOT_RUN",
+    "physical_windows": "PENDING_HF06_S",
+    "quality_score": "NOT_RATED"
+  },
+  "known_risks": [
+    "Windows kernel test skipped; four existing MLP convergence warnings. Windows Python 3.11.9 build and physical acceptance pending.",
+    "Offline finite discrete Grid, seeded Random and Gaussian-process Bayesian EI; no Optuna/Hyperopt or extra dependency. AutoML 2–8 tabular candidates with fixed approved pipeline and locked training-only CV. No automatic pipeline/feature search, nested search, sequence or multitarget search.",
+    "Candidate search and leaderboard state are session-scoped; export before exit. No trained estimator persistence, holdout scoring, final independent evaluation or automatic Arena champion.",
+    "Quality score not rated."
+  ],
+  "next_phase": "HF06-K — Training Studio"
+}
