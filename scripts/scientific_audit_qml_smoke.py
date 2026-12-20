@@ -68,6 +68,17 @@ def check():
             assert bridge.validationReady,bridge.labSummary
             click("approveValidation")
             assert bridge.approvedProtocolId
+            assert not bridge.workflowAuditApproved
+            assert not obj("runModel").property("enabled")
+            click("prepTab4")
+            click("assessWorkflowAudit")
+            assessment=bridge.assessWorkflowAudit()
+            assert not assessment.get("error") and assessment["blockers"]==0,assessment
+            if assessment["warnings"]:
+                assert not obj("approveWorkflowAudit").property("enabled")
+                setp("workflowAuditReason","text","Synthetic demo: reviewed assessment warnings")
+            click("approveWorkflowAudit")
+            assert bridge.workflowAuditApproved
             receipt=bridge.scientificAudit()
             assert receipt.get("validation_approval_id")==bridge.approvedProtocolId,receipt
             assert receipt["pipeline_approval_id"]

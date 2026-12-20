@@ -211,6 +211,11 @@ ApplicationWindow {
         prepPage=true;prepPane.tab=3
         Qt.callLater(function(){if(prepPane.contentItem)prepPane.contentItem.contentY=Math.max(0,scientificAuditCard.mapToItem(prepPane.contentItem,0,0).y())})
     }
+    function openAuditApproval() {
+        overviewPage=false;cnnPage=false;sciencePage=false;rolesPage=false;modelPage=false;arenaPage=false
+        prepPage=true;prepPane.tab=4
+        Qt.callLater(function(){if(prepPane.contentItem)prepPane.contentItem.contentY=Math.max(0,workflowAuditCard.mapToItem(prepPane.contentItem,0,0).y())})
+    }
     function openModels() {
         overviewPage=false
         cnnPage=false;sciencePage=false;rolesPage=false;prepPage=false;arenaPage=false
@@ -582,7 +587,7 @@ ApplicationWindow {
                             required property var modelData; required property int index
                             readonly property string route: modelData[2]
                             readonly property bool available: ["overview","data","analysis","prep","models","hpo","automl","training","arena","experiments","report"].indexOf(route)>=0
-                            readonly property bool stageAllowed: route==="analysis" ? (backend.analysisPreviewEnabled || !!backend.approvedProtocolId) : route==="prep" ? (win.workflow.prep==="CURRENT" || win.workflow.prep==="STALE" || win.workflow.prep==="FAILED" || win.workflow.prep==="CANCELLED" || win.workflow[sciencePane.activeChannel]==="CURRENT") : true
+                            readonly property bool stageAllowed: route==="analysis" ? (backend.analysisPreviewEnabled || !!backend.approvedProtocolId) : route==="prep" ? (win.workflow.prep==="CURRENT" || win.workflow.prep==="STALE" || win.workflow.prep==="FAILED" || win.workflow.prep==="CANCELLED" || win.workflow[sciencePane.activeChannel]==="CURRENT") : (route==="hpo"||route==="automl") ? backend.workflowAuditApproved : true
                             readonly property bool activeRoute:
                                 route==="overview"&&overviewPage ||
                                 route==="data"&&!overviewPage&&!cnnPage&&!sciencePage&&!prepPage&&!modelPage ||
@@ -614,7 +619,7 @@ ApplicationWindow {
                                 else if(route==="experiments"||route==="report"){win.modelPage=true;modelPane.tab=route==="experiments"?6:7}
                                 else if(route!=="data")win.openScience(route==="advisor"?6:0)
                             } }
-                            ToolTip.visible: route!=="" && navHover.hovered && (compact || !available)
+                            ToolTip.visible: route!=="" && navHover.hovered && (compact || !available || !stageAllowed)
                             ToolTip.text: t(modelData[0],modelData[1]) + (!available?t(" · Planned"," · Planlandı"):!stageAllowed?t(" · Complete the preceding stage first"," · Önce önceki aşamayı tamamlayın"):"")
                             HoverHandler{id:navHover}
                         }
@@ -1250,6 +1255,11 @@ ApplicationWindow {
                 property bool before: false
                 readonly property bool dirty: win.workflow.prep!=="CURRENT"
                 property var scientificReceipt: ({})
+                property var auditAssessment: ({})
+                property string auditFeedback: ""
+                property string auditBasis: JSON.stringify([backend.approvedProtocolId,backend.pipelineStatus,configSignature,validationSignature,win.workflow.prep,win.workflow.validation])
+                onAuditBasisChanged: { auditAssessment=({});auditFeedback="";if(auditReason)auditReason.text="" }
+
                 onDirtyChanged: if(dirty) scientificReceipt=({})
                 Connections { target: backend; function onWorkflowChanged(){prepPane.scientificReceipt=({})} }
 
@@ -1717,6 +1727,25 @@ ApplicationWindow {
                                 Txt{text:backend.approvedProtocolId?t("Locked: ","Kilitli: ")+backend.approvedProtocolId:t("Protocol not approved","Protokol onaylanmadı");Layout.fillWidth:true;wrapMode:Text.WrapAnywhere;color:muted}
                                 Txt{visible:!!prepPane.summary.validation_advice;text:t("Advisor suggestion (review study design): ","Danışman önerisi (araştırma tasarımını kontrol edin): ")+({walk:"Walk-forward",group:"Group K-Fold",stratified:"Stratified K-Fold",kfold:"K-Fold"}[prepPane.summary.validation_advice]||"");color:accent;Layout.fillWidth:true;wrapMode:Text.Wrap}
                                 Txt{text:t("K-Fold also keeps related raw groups together. Walk-forward requires a verified chronological outer split.","K-Fold ilişkili ham kayıtları da birlikte tutar. Walk-forward için doğrulanmış kronolojik dış ayrım gerekir.");Layout.fillWidth:true;wrapMode:Text.Wrap;color:muted}
+                            }
+                        }
+                        Card { id: workflowAuditCard; objectName:"workflowAuditApprovalPanel"; Layout.fillWidth:true; implicitHeight:auditLayout.implicitHeight+28
+                            ColumnLayout { id:auditLayout; anchors.fill:parent; anchors.margins:14; spacing:8
+                                Txt { text:t("Scientific approval · tabular models","Bilimsel onay · tabular modeller");font.bold:true;font.pixelSize:18;color:accent;Layout.fillWidth:true;wrapMode:Text.Wrap }
+                                Txt { text:t("After approving the fitted pipeline and locking validation, review the actual isolation checks. Blockers cannot be overridden; warnings require a reason.","Eğitilmiş pipeline onayı ve doğrulama kilidinden sonra gerçek izolasyon kontrollerini inceleyin. Engeller geçilemez; uyarılar için gerekçe zorunludur.");Layout.fillWidth:true;wrapMode:Text.Wrap;color:muted }
+                                Action { objectName:"assessWorkflowAudit";Layout.fillWidth:true;text:t("Check scientific readiness","Bilimsel hazırlığı denetle");enabled:backend.pipelineStatus==="APPROVED"&&!!backend.approvedProtocolId&&!prepPane.dirty&&!backend.prepBusy&&!backend.busy&&!backend.scienceBusy&&!backend.trainingBusy;onClicked:{prepPane.auditAssessment=backend.assessWorkflowAudit();prepPane.auditFeedback="";auditReason.text=""} }
+                                Txt { visible:!!prepPane.auditAssessment.error;text:prepPane.auditAssessment.error||"";color:hues[2];Layout.fillWidth:true;wrapMode:Text.Wrap }
+                                Txt { visible:!!prepPane.auditAssessment.assessment_id;text:t("Blockers: ","Engeller: ")+(prepPane.auditAssessment.blockers||0)+t(" · Warnings: "," · Uyarılar: ")+(prepPane.auditAssessment.warnings||0);color:prepPane.auditAssessment.blockers?hues[2]:accent;Layout.fillWidth:true }
+                                Repeater { model:prepPane.auditAssessment.issues||[]
+                                    delegate:Txt { required property var modelData;Layout.fillWidth:true;wrapMode:Text.Wrap;color:modelData.severity==="INFO"?muted:hues[2];text:({BLOCKER:t("BLOCKER","ENGEL"),WARNING:t("WARNING","UYARI"),INFO:t("INFO","BİLGİ")}[modelData.severity]||modelData.severity)+" · "+(turkish?(modelData.tr||modelData.code):(modelData.en||modelData.code))+(modelData.evidence&&Object.keys(modelData.evidence).length?" · "+JSON.stringify(modelData.evidence):"") }
+                                }
+                                Txt { visible:!!prepPane.auditAssessment.assessment_id&&prepPane.auditAssessment.warnings>0;text:t("Explain why the warnings are acceptable for this study.","Uyarıların bu çalışma için neden kabul edilebilir olduğunu açıklayın.");Layout.fillWidth:true;wrapMode:Text.Wrap;color:muted }
+                                TextArea { id:auditReason;objectName:"workflowAuditReason";visible:!!prepPane.auditAssessment.assessment_id&&prepPane.auditAssessment.warnings>0;Layout.fillWidth:true;Layout.preferredHeight:85;wrapMode:TextEdit.Wrap;color:ink;placeholderText:t("Review rationale","İnceleme gerekçesi");background:Rectangle{color:bg;border.color:edge;radius:7} }
+                                Action { objectName:"approveWorkflowAudit";Layout.fillWidth:true;primary:true;text:t("Approve scientific protocol","Bilimsel protokolü onayla");enabled:!!prepPane.auditAssessment.assessment_id&&prepPane.auditAssessment.blockers===0&&(prepPane.auditAssessment.warnings===0||auditReason.text.trim().length>0)&&!backend.workflowAuditApproved&&!backend.prepBusy&&!backend.busy&&!backend.trainingBusy;onClicked:{var r=backend.approveWorkflowAudit(prepPane.auditAssessment.assessment_id,auditReason.text);prepPane.auditFeedback=r.error||t("Approval recorded","Onay kaydedildi")} }
+                                Txt { text:backend.workflowAuditApproved?t("APPROVED · current session","ONAYLANDI · güncel oturum"):t("Not approved / stale","Onaylanmadı / güncel değil");color:backend.workflowAuditApproved?accent:hues[2];font.bold:true;Layout.fillWidth:true }
+                                Txt { visible:!!prepPane.auditFeedback;text:prepPane.auditFeedback;Layout.fillWidth:true;wrapMode:Text.Wrap }
+                                Action { objectName:"exportWorkflowAuditApproval";Layout.fillWidth:true;text:t("Export assessment and approval (JSON)","Denetim ve onayı aktar (JSON)");enabled:backend.workflowAuditApproved&&!backend.prepBusy&&!backend.busy&&!backend.trainingBusy;onClicked:prepPane.auditFeedback=backend.exportWorkflowAuditApproval() }
+                                Action { objectName:"continueApprovedModelSelection";Layout.fillWidth:true;primary:true;text:t("Continue to Model Selection","Model Seçimine Geç");enabled:backend.workflowAuditApproved&&!backend.prepBusy&&!backend.busy&&!backend.trainingBusy;onClicked:win.openModels() }
                             }
                         }
                         Card{Layout.fillWidth:true;visible:Object.keys(backend.labSummary).length>0;implicitHeight:labResult.implicitHeight+24
@@ -2221,6 +2250,11 @@ ApplicationWindow {
                         Action{visible:modelPane.tab===0;text:t("‹ Preprocessing","‹ Ön İşleme");onClicked:{win.modelPage=false;win.prepPage=true}}
                         Action{visible:modelPane.tab!==0;text:t("‹ Model Selection","‹ Model Seçimi");enabled:!backend.prepBusy;onClicked:win.openModels()}
                     }
+                    RowLayout {
+                        Layout.fillWidth:true
+                        Txt { Layout.fillWidth:true;wrapMode:Text.Wrap;color:backend.workflowAuditApproved?accent:hues[2];text:backend.workflowAuditApproved?t("Tabular scientific approval is current.","Tabular bilimsel onay güncel."):t("Tabular candidate registration, search and training require scientific approval. Sequence / multi-target use separate protocols.","Tabular aday kaydı, arama ve eğitim için bilimsel onay gerekir. Zamansal / çoklu hedef ayrı protokoller kullanır.") }
+                        Action { objectName:"returnToAuditApproval";visible:!backend.workflowAuditApproved;text:t("Review approval","Onayı incele");onClicked:win.openAuditApproval() }
+                    }
                     Rectangle{
                         Layout.fillWidth:true;Layout.preferredHeight:72;radius:12;clip:true;color:dark?"#10182e":"#f5f7ff";border.color:effects?neon:edge
                         Canvas{id:modelAurora;objectName:"modelAuroraWave";width:parent.width*2;height:parent.height*2;scale:.5;transformOrigin:Item.TopLeft;visible:win.effects
@@ -2314,7 +2348,7 @@ ApplicationWindow {
                             }
                             TextArea{id:searchSpace;objectName:"searchSpace";Layout.fillWidth:true;Layout.preferredHeight:160;enabled:!backend.prepBusy;color:ink;wrapMode:TextEdit.Wrap;font.family:"Consolas";font.pixelSize:12;background:Rectangle{color:bg;border.color:edge;radius:7}}
                             RowLayout{Layout.fillWidth:true
-                                Action{objectName:"runSearch";Layout.fillWidth:true;primary:true;text:t("Run validation search","Doğrulama aramasını başlat");enabled:!!modelPane.lockedSelection.validation_id&&["test","holdout","nested"].indexOf(modelPane.lockedSelection.mode)<0&&!prepPane.dirty&&!backend.prepBusy&&!backend.busy&&!backend.scienceBusy&&searchSeed.acceptableInput&&searchSpace.text.length>0&&(modelPane.searchAuto?modelPane.searchNames.length>=2&&modelPane.searchNames.length<=Number(searchBudget.currentText):modelPane.searchNames.length===1);onClicked:modelPane.runSearch()}
+                                Action{objectName:"runSearch";Layout.fillWidth:true;primary:true;text:t("Run validation search","Doğrulama aramasını başlat");enabled:backend.workflowAuditApproved&&!!modelPane.lockedSelection.validation_id&&["test","holdout","nested"].indexOf(modelPane.lockedSelection.mode)<0&&!prepPane.dirty&&!backend.prepBusy&&!backend.busy&&!backend.scienceBusy&&searchSeed.acceptableInput&&searchSpace.text.length>0&&(modelPane.searchAuto?modelPane.searchNames.length>=2&&modelPane.searchNames.length<=Number(searchBudget.currentText):modelPane.searchNames.length===1);onClicked:modelPane.runSearch()}
                                 Action{objectName:"cancelSearch";visible:backend.searchBusy;text:t("Cancel","İptal");onClicked:backend.cancelSearch()}
                             }
                             ProgressBar{visible:backend.searchBusy;Layout.fillWidth:true;from:0;to:Math.max(1,backend.searchProgress.total||1);value:backend.searchProgress.done||0;indeterminate:!backend.searchProgress.total}
@@ -2342,7 +2376,7 @@ ApplicationWindow {
                                     }
                                 }
                             }
-                            Action{objectName:"trainSearchWinner";Layout.fillWidth:true;text:t("Train search winner (locked CV)","Arama kazananını eğit (kilitli CV)");enabled:modelPane.searchCurrent&&!backend.prepBusy;onClicked:backend.trainSearchWinner()}
+                            Action{objectName:"trainSearchWinner";Layout.fillWidth:true;text:t("Train search winner (locked CV)","Arama kazananını eğit (kilitli CV)");enabled:backend.workflowAuditApproved&&modelPane.searchCurrent&&!backend.prepBusy;onClicked:backend.trainSearchWinner()}
                             Action{Layout.fillWidth:true;text:t("Cancel training","Eğitimi iptal et");enabled:backend.trainingBusy;onClicked:backend.cancelTraining()}
                             Txt{Layout.fillWidth:true;wrapMode:Text.Wrap;text:(backend.trainingEvent.state||"NOT RUN")+" · "+(backend.trainingEvent.completed_folds||0)+" / "+(backend.trainingEvent.total_work||0)+" folds"}
                             TrainingMonitor{Layout.fillWidth:true}
@@ -2519,17 +2553,17 @@ ApplicationWindow {
                                 ScienceCombo{id:stageProtocolChoice;objectName:"stageProtocolChoice";Layout.fillWidth:true;model:[t("Approved CV","Onaylı CV"),t("Outer validation holdout","Dış doğrulama holdout")]}
                                 Txt{objectName:"modelCandidateReadiness";Layout.fillWidth:true;wrapMode:Text.Wrap;color:modelPane.stagedSelection.status==="READY"?accent:muted;text:modelPane.stagedSelection.status?modelPane.stagedSelection.status+" · "+modelPane.stagedSelection.candidate_ids.length+t(" candidates · "," aday · ")+modelPane.stagedSelection.minimum_training_rows+t(" minimum fitting rows"," minimum eğitim satırı")+" · "+modelPane.stagedSelection.mode+" · seed "+modelPane.stagedSelection.seed:t("No registered selection","Kayıtlı seçim yok")}
                                 Txt{Layout.fillWidth:true;wrapMode:Text.Wrap;color:muted;text:t("No fit or evaluation is performed here. Fold-local resource and data checks remain mandatory at training.","Burada fit veya değerlendirme yapılmaz. Eğitimde fold bazlı kaynak ve veri kontrolleri zorunludur.")}
-                                Action{objectName:"trainManualReady";Layout.fillWidth:true;text:t("Train READY candidates (locked CV)","READY adaylarını eğit (kilitli CV)");enabled:!backend.prepBusy&&!backend.busy&&!prepPane.dirty;onClicked:backend.trainManualReady(compareMode.checked)}
+                                Action{objectName:"trainManualReady";Layout.fillWidth:true;text:t("Train READY candidates (locked CV)","READY adaylarını eğit (kilitli CV)");enabled:backend.workflowAuditApproved&&!backend.prepBusy&&!backend.busy&&!prepPane.dirty;onClicked:backend.trainManualReady(compareMode.checked)}
                                 Action{Layout.fillWidth:true;text:t("Cancel training","Eğitimi iptal et");enabled:backend.trainingBusy;onClicked:backend.cancelTraining()}
                                 Txt{Layout.fillWidth:true;wrapMode:Text.Wrap;text:(backend.trainingEvent.state||"NOT RUN")+" · "+(backend.trainingEvent.completed_folds||0)+" / "+(backend.trainingEvent.total_work||0)}
                                 TrainingMonitor{Layout.fillWidth:true}
                             Txt{Layout.fillWidth:true;wrapMode:Text.Wrap;text:backend.trainingError;color:hues[2]}
                                 Action{Layout.fillWidth:true;text:t("Export training report (JSON)","Eğitim raporunu aktar (JSON)");enabled:!backend.prepBusy;onClicked:modelPane.selectionFeedback=backend.exportTrainingReport(win.turkish)}
-                                Action{objectName:"stageModelCandidates";Layout.fillWidth:true;text:t("Register READY candidates","READY adayları kaydet");enabled:!!modelPane.lockedSelection.validation_id&&!prepPane.dirty&&!backend.prepBusy&&!backend.busy&&!backend.scienceBusy&&(compareMode.checked?modelPane.comparisonModels.length>0&&modelPane.comparisonMetrics.length>0&&modelPane.comparisonValid():modelPane.validParameters());onClicked:modelPane.stageSelection()}
+                                Action{objectName:"stageModelCandidates";Layout.fillWidth:true;text:t("Register READY candidates","READY adayları kaydet");enabled:backend.workflowAuditApproved&&!!modelPane.lockedSelection.validation_id&&!prepPane.dirty&&!backend.prepBusy&&!backend.busy&&!backend.scienceBusy&&(compareMode.checked?modelPane.comparisonModels.length>0&&modelPane.comparisonMetrics.length>0&&modelPane.comparisonValid():modelPane.validParameters());onClicked:modelPane.stageSelection()}
                                 Txt{visible:!!modelPane.selectionFeedback;Layout.fillWidth:true;wrapMode:Text.Wrap;color:hues[2];text:modelPane.selectionFeedback}
                             }
                             Txt{visible:!compareMode.checked&&modelPane.sequenceSelected;Layout.fillWidth:true;wrapMode:Text.Wrap;color:muted;text:t("Sequence CNN uses a separate chronological independent-test protocol, not tabular validation selection.","Zamansal CNN ayrı kronolojik bağımsız test protokolü kullanır; tabular doğrulama seçimine dahil değildir.")}
-                                                        Action{objectName:"continueTraining";Layout.fillWidth:true;primary:true;text:t("Continue to Training","Eğitime Geç");enabled:!backend.prepBusy&&!backend.cnnBusy&&(compareMode.checked?modelPane.comparisonModels.length>0&&modelPane.comparisonMetrics.length>0&&modelPane.comparisonValid():modelPane.sequenceSelected?cnnPane.validParams():modelPane.validParameters());onClicked:win.openTraining(false)}
+                                                        Action{objectName:"continueTraining";Layout.fillWidth:true;primary:true;text:t("Continue to Training","Eğitime Geç");enabled:((!compareMode.checked&&modelPane.sequenceSelected)||backend.workflowAuditApproved)&&!backend.prepBusy&&!backend.cnnBusy&&(compareMode.checked?modelPane.comparisonModels.length>0&&modelPane.comparisonMetrics.length>0&&modelPane.comparisonValid():modelPane.sequenceSelected?cnnPane.validParams():modelPane.validParameters());onClicked:win.openTraining(false)}
 
                         }
                     }
@@ -2582,7 +2616,7 @@ ApplicationWindow {
                             Txt{visible:featureEnabled.checked;Layout.fillWidth:true;wrapMode:Text.Wrap;text:!modelPane.featureCvSupported?t("Supported CV required","Desteklenen CV gerekli"):modelPane.featureApproval?t("Draft approved","Taslak onaylandı"):t("Approval required","Onay gerekli")}
                             ColumnLayout{visible:compareMode.checked;Layout.fillWidth:true
                                 Txt{Layout.fillWidth:true;wrapMode:Text.Wrap;color:muted;text:t("Independent test is locked during comparison.","Karşılaştırmada bağımsız test kilitlidir.")}
-                                Action{objectName:"runComparison";Layout.fillWidth:true;primary:true;text:t("Train & compare","Eğit ve karşılaştır");enabled:backend.pipelineStatus==="APPROVED"&&!!backend.approvedProtocolId&&!!modelPane.metadata.target&&!prepPane.dirty&&!backend.prepBusy&&!backend.busy&&!backend.scienceBusy&&modelSeed.acceptableInput&&validationMode.currentIndex!==5&&validationMode.currentIndex!==11&&modelPane.comparisonModels.length>0&&modelPane.comparisonMetrics.length>0&&modelPane.comparisonValid()&&modelPane.imbalanceValid&&(!featureEnabled.checked||(!!modelPane.featureApproval&&modelPane.featureCvSupported));onClicked:{win.syncWorkflow("comparison",modelPane.comparisonSignature);if(featureEnabled.checked)backend.runFeatureComparison(modelPane.taskKey,modelPane.comparisonConfig(),modelPane.comparisonMetrics,modelPane.modeKeys[validationMode.currentIndex],Number(foldCount.currentText),Number(modelSeed.text),(validationMode.currentIndex===4||validationMode.currentIndex===7)?Number(gapCount.currentText):0,featureDraft.text,modelPane.featureApproval);else backend.runComparison(modelPane.taskKey,modelPane.comparisonConfig(),modelPane.comparisonMetrics,modelPane.modeKeys[validationMode.currentIndex],Number(foldCount.currentText),Number(modelSeed.text),(validationMode.currentIndex===4||validationMode.currentIndex===7)?Number(gapCount.currentText):0)}}
+                                Action{objectName:"runComparison";Layout.fillWidth:true;primary:true;text:t("Train & compare","Eğit ve karşılaştır");enabled:backend.workflowAuditApproved&&backend.pipelineStatus==="APPROVED"&&!!backend.approvedProtocolId&&!!modelPane.metadata.target&&!prepPane.dirty&&!backend.prepBusy&&!backend.busy&&!backend.scienceBusy&&modelSeed.acceptableInput&&validationMode.currentIndex!==5&&validationMode.currentIndex!==11&&modelPane.comparisonModels.length>0&&modelPane.comparisonMetrics.length>0&&modelPane.comparisonValid()&&modelPane.imbalanceValid&&(!featureEnabled.checked||(!!modelPane.featureApproval&&modelPane.featureCvSupported));onClicked:{win.syncWorkflow("comparison",modelPane.comparisonSignature);if(featureEnabled.checked)backend.runFeatureComparison(modelPane.taskKey,modelPane.comparisonConfig(),modelPane.comparisonMetrics,modelPane.modeKeys[validationMode.currentIndex],Number(foldCount.currentText),Number(modelSeed.text),(validationMode.currentIndex===4||validationMode.currentIndex===7)?Number(gapCount.currentText):0,featureDraft.text,modelPane.featureApproval);else backend.runComparison(modelPane.taskKey,modelPane.comparisonConfig(),modelPane.comparisonMetrics,modelPane.modeKeys[validationMode.currentIndex],Number(foldCount.currentText),Number(modelSeed.text),(validationMode.currentIndex===4||validationMode.currentIndex===7)?Number(gapCount.currentText):0)}}
                                 ProgressBar{visible:backend.comparisonBusy;from:0;to:Math.max(1,backend.comparisonProgress.total||1);value:backend.comparisonProgress.done||0;Layout.fillWidth:true}
                                 RowLayout{visible:backend.comparisonBusy;Layout.fillWidth:true
                                     Txt{Layout.fillWidth:true;text:(backend.comparisonProgress.done||0)+" / "+(backend.comparisonProgress.total||0)+"  "+(backend.comparisonProgress.model||"")}
@@ -2595,7 +2629,7 @@ ApplicationWindow {
                             ColumnLayout{visible:!compareMode.checked;Layout.fillWidth:true
                             ThemeCheck{id:testConfirm;objectName:"modelTestConfirm";visible:validationMode.currentIndex===5;text:t("Final evaluation only – I will not tune on test scores","Yalnız final değerlendirme – test skoruyla ayar yapmayacağım");enabled:!backend.modelBusy}
                             Txt{Layout.fillWidth:true;wrapMode:Text.Wrap;color:muted;text:t("CV refits the entire stateless preprocessing recipe in each raw outer-training fold. Group and timestamp columns excluded from predictors. Numeric regression / binary and multiclass classification.","CV, her ham dış eğitim fold'unda stateless ön işleme tarifini yeniden fit eder. Grup ve zaman sütunları tahmin edici değildir. Sayısal regresyon / ikili ve çok sınıflı sınıflandırma.")}
-                            Action{objectName:"runModel";primary:true;Layout.fillWidth:true;text:t("▶ Train and evaluate","▶ Eğit ve değerlendir");enabled:backend.pipelineStatus==="APPROVED"&&!!backend.approvedProtocolId&&!!modelPane.metadata.target&&!prepPane.dirty&&!backend.prepBusy&&!backend.scienceBusy&&!backend.busy&&modelSeed.acceptableInput&&modelPane.validParameters()&&modelPane.imbalanceValid&&(validationMode.currentIndex!==5||testConfirm.checked)&&(!featureEnabled.checked||(!!modelPane.featureApproval&&modelPane.featureCvSupported));onClicked:modelPane.run()}
+                            Action{objectName:"runModel";primary:true;Layout.fillWidth:true;text:t("▶ Train and evaluate","▶ Eğit ve değerlendir");enabled:backend.workflowAuditApproved&&backend.pipelineStatus==="APPROVED"&&!!backend.approvedProtocolId&&!!modelPane.metadata.target&&!prepPane.dirty&&!backend.prepBusy&&!backend.scienceBusy&&!backend.busy&&modelSeed.acceptableInput&&modelPane.validParameters()&&modelPane.imbalanceValid&&(validationMode.currentIndex!==5||testConfirm.checked)&&(!featureEnabled.checked||(!!modelPane.featureApproval&&modelPane.featureCvSupported));onClicked:modelPane.run()}
                             }
                         }
                     }

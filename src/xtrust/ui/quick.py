@@ -17,6 +17,7 @@ from xtrust.ui.chart_export import write_chart_png
 
 from xtrust.application.explorer import Explorer
 from xtrust.application.workflow import Workflow, CHANNELS
+from xtrust.application.workflow_audit_gate import WorkflowAuditGate
 from xtrust.application.data_roles import DataRoleRegistry
 from xtrust.application.provenance import make_provenance, chart_provenance
 from xtrust.application.scientific_audit import audit_receipt, export_receipt, attach_artifact, runtime_identity
@@ -124,6 +125,8 @@ class Bridge(QObject):
     def __init__(self):
         super().__init__()
         self.workflow = Workflow()
+        self.workflow_audit = WorkflowAuditGate()
+        self._audit_approved_stamp = None
         self.candidate_registry = CandidateRegistry()
         self.manual_selection = ManualSelection()
         self.role_registry = DataRoleRegistry(self.workflow)
@@ -230,7 +233,10 @@ class Bridge(QObject):
 
     def _make_run(self, channel, configuration):
         upstream = self.provenance.get("prep", {}).get("run_id") if channel in ("model", "comparison", "validation", "science", "search") else None
-        return {**make_provenance(channel, self.data["sha256"], configuration, upstream), "runtime": runtime_identity()}
+        run = {**make_provenance(channel, self.data["sha256"], configuration, upstream), "runtime": runtime_identity()}
+        if channel in ("model", "comparison", "search"):
+            run["scientific_audit_approval"] = self._require_workflow_audit().receipt
+        return run
 
     def _workflow_start(self, channel, configuration):
         run = self._make_run(channel, configuration)
@@ -459,6 +465,7 @@ class Bridge(QObject):
     def load(self, url):
         if self.cnn_worker or self.running or self.science_worker or self.prep_worker or self.lab_worker or self.model_worker or self.search_worker or self.training_worker or not url.isLocalFile():
             return
+        self.workflow_audit = WorkflowAuditGate(); self._audit_approved_stamp = None
         self.pipeline_registry.invalidate(); self.role_registry.clear(); self.workflow.reset(); self.model_revisions.clear(); self.provenance.clear(); self.workflowChanged.emit()
         self.cnn_result = {}; self.cnn_error = ""; self.cnnChanged.emit()
         self.data = {}
@@ -699,6 +706,73 @@ class Bridge(QObject):
             count=export_temporal_sorted(self.explorer.records,self.data["columns"],timestamp,group,Path(path))
             return f"CSV saved / kaydedildi: {count}"
         except (OSError,ValueError,TypeError) as exc:return str(exc)
+
+    def _audit_context(self):
+        if self.explorer is None or self.prep_result is None or not self.data.get("sha256"):
+            raise ValueError("Current fitted dataset required")
+        return (self.explorer.records, self.prep_result, self.workflow,
+                self.role_registry, self.pipeline_registry, self.protocol_registry, self.data["sha256"])
+
+    def _audit_stamp(self):
+        return (self.data.get("sha256"), self.workflow.role_identity,
+                self.workflow.protocol_identity, self.workflow.entries["prep"].revision,
+                self.workflow.entries["validation"].revision, self.pipeline_registry.revision,
+                self.workflow.current("prep"), self.workflow.current("validation"))
+
+    @Property(bool, notify=workflowChanged)
+    def workflowAuditApproved(self):
+        # Cheap display projection. Every execution re-assesses real evidence.
+        return self._audit_approved_stamp is not None and self._audit_approved_stamp == self._audit_stamp()
+
+    @Slot(result="QVariantMap")
+    def assessWorkflowAudit(self):
+        try:
+            if self._any_busy():
+                raise ValueError("Wait for active work to finish")
+            return self.workflow_audit.assess(*self._audit_context())
+        except (ValueError, TypeError, KeyError, ArithmeticError, IndexError, RuntimeError) as exc:
+            return {"error": str(exc)}
+
+    @Slot(str, str, result="QVariantMap")
+    def approveWorkflowAudit(self, expected_id, reason):
+        try:
+            if self._any_busy():
+                raise ValueError("Wait for active work to finish")
+            approval = self.workflow_audit.approve(*self._audit_context(), expected_id=expected_id, reason=reason)
+            self._audit_approved_stamp = self._audit_stamp()
+            self.workflowChanged.emit()
+            return {"status": "APPROVED", "receipt": approval.receipt}
+        except (ValueError, TypeError, KeyError, ArithmeticError, IndexError, RuntimeError) as exc:
+            return {"status": "BLOCKED", "error": str(exc)}
+
+    def _require_workflow_audit(self):
+        try:
+            return self.workflow_audit.require(*self._audit_context())
+        except (ValueError, TypeError, KeyError, ArithmeticError, IndexError, RuntimeError) as exc:
+            if self._audit_approved_stamp is not None:
+                self._audit_approved_stamp = None
+                self.workflowChanged.emit()
+            raise ValueError("Scientific Audit / Bilimsel Denetim: " + str(exc)) from exc
+
+    @Slot(result=str)
+    def exportWorkflowAuditApproval(self):
+        try:
+            if self._any_busy():
+                raise ValueError("Wait for active work to finish")
+            approval = self._require_workflow_audit()
+            path, _ = QFileDialog.getSaveFileName(None, "Scientific audit approval / Bilimsel denetim onayı",
+                                                  "XTRUST_AUDIT_APPROVAL.json", "JSON (*.json)")
+            if not path:
+                return ""
+            if self._require_workflow_audit() != approval:
+                raise ValueError("Audit changed; refresh")
+            assessment = self.workflow_audit.assess(*self._audit_context())
+            with Path(path).open("x", encoding="utf-8") as stream:
+                json.dump({"assessment": assessment, "approval": approval.receipt}, stream,
+                          ensure_ascii=False, indent=2, allow_nan=False)
+            return "JSON saved / kaydedildi"
+        except (ValueError, TypeError, KeyError, ArithmeticError, OSError, RuntimeError) as exc:
+            return str(exc)
 
     def _scientific_audit(self):
         if self._any_busy() or not self.prep_result or not self.workflow.current("prep"):
@@ -1013,6 +1087,7 @@ class Bridge(QObject):
         roles = self.role_registry.require_model(self.data["sha256"], self.prep_result.manifest, self.prep_result.manifest.get("role_identity"))
         protocol = self.protocol_registry.require(self.data["sha256"], roles.identity)
         approval = self.pipeline_registry.require(self.prep_result, roles)
+        self._require_workflow_audit()
         if mode=="test" and not test_confirmed:
             raise ValueError("Independent test requires explicit confirmation.")
         checked = selection_preflight(self.prep_result,protocol,task,models,mode,k,seed,gap,
@@ -1101,6 +1176,7 @@ class Bridge(QObject):
             return
         self.search_error="";self.search_progress={}
         try:
+            self._require_workflow_audit()
             if not 0<len(draft)<=50000:raise ValueError("Search draft size exceeded")
             def unique(pairs):
                 value={}
@@ -1167,6 +1243,7 @@ class Bridge(QObject):
         self.searchChanged.emit();self.prepChanged.emit()
 
     def _training_context(self):
+        self._require_workflow_audit()
         roles = self.role_registry.require_model(self.data["sha256"], self.prep_result.manifest, self.prep_result.manifest.get("role_identity"))
         protocol = self.protocol_registry.require(self.data["sha256"], roles.identity)
         return self.prep_result, roles, self.pipeline_registry, protocol
@@ -1261,7 +1338,8 @@ class Bridge(QObject):
                 raise ValueError("Training cancelled or stale")
             receipt = make_receipt(result, *self._training_context())
             if self.training_ticket is not None:
-                finish_manual_handoff(self.candidate_registry, self.workflow, self.training_ticket, result)
+                completed = finish_manual_handoff(self.candidate_registry, self.workflow, self.training_ticket, result)
+                self.provenance[self.training_channel] = completed["receipt"]
                 self.training_ticket = None
                 self.workflowChanged.emit()
             self.training_receipt = receipt
@@ -1300,10 +1378,19 @@ class Bridge(QObject):
         from xtrust.application.final_model import fit_final, bind_replay, export_bundle
         if self._any_busy() or not 0 <= index < len(self.finalCandidates):
             return
+        try:
+            context = self._training_context()
+        except (ValueError, TypeError, KeyError, RuntimeError) as exc:
+            self._final_bundle_failed(str(exc))
+            return
         path, _ = QFileDialog.getSaveFileName(None, "Model paketi" if turkish else "Model bundle", "XTRUST_MODEL.json", "JSON (*.json)")
         if not path:
             return
-        context = self._training_context()
+        try:
+            context = self._training_context()
+        except (ValueError, TypeError, KeyError, RuntimeError) as exc:
+            self._final_bundle_failed(str(exc))
+            return
         def task():
             artifact = fit_final(self.explorer.records, *context, self.training_receipt, index, allow_training_data=consent)
             bundle = bind_replay(artifact, *context[:3])

@@ -59,6 +59,10 @@ def check():
             assert bridge.validationReady,bridge.labSummary
             click("approveValidation")
             assert bridge.approvedProtocolId
+            assessment=bridge.assessWorkflowAudit()
+            assert not assessment.get("error") and assessment["blockers"]==0,assessment
+            decision=bridge.approveWorkflowAudit(assessment["assessment_id"],"Synthetic demo fixture: reviewed warnings for smoke test")
+            assert decision["status"]=="APPROVED" and bridge.workflowAuditApproved,decision
             root.setProperty("prepPage",False);root.setProperty("modelPage",True)
             setp("modelTask","currentIndex",0)
             setp("modelAlgorithm","currentIndex",0)
