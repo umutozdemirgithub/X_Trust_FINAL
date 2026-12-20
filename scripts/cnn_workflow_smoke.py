@@ -88,6 +88,9 @@ def prepare(task):
 
 
 def run(arena=False):
+    click("assessCNN")
+    assert obj("cnnConfirm").property("enabled"), "CNN audit did not permit approval"
+    obj("cnnAuditReason").setProperty("text","Synthetic sequence fixture: audit warnings reviewed")
     obj("cnnConfirm").setProperty("checked",True)
     pane = obj("cnnTrainingPane")
     print("CNN ROLE DIAGNOSTIC:", {key: pane.property(key) for key in ("target", "timestamp", "group", "rolesReady", "validFeatures")}, flush=True)

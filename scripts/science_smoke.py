@@ -31,7 +31,13 @@ def check():
     try:
         if phase==0:
             root.setProperty("rolesPage",True);setp("prepTarget","currentIndex",5)
+            click("continueDataAnalysis")
+            phase=-10
+            return
+        elif phase==-10:
+            if bridge.scienceBusy or bridge.workflowStatus.get("analysis_preview")!="CURRENT":return
             click("continuePreprocessing");click("runPreprocessing")
+            phase=0
         elif phase==1:
             assert bridge.prepSummary,bridge.prepError
             click("approvePipeline")

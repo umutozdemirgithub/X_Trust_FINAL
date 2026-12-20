@@ -38,7 +38,10 @@ try:
         root.findChild(QObject,"prepTarget").setProperty("currentIndex",2)
         QTest.qWait(100)
         bridge.publishDataRoles(bridge.profile["sha256"],1,[0,2],-1,-1,-1)
-        bridge.runMultiTarget(["x"],["a","b"],"multioutput_regression","linear")
+        audit=bridge.assessMultiTarget(["x"],["a","b"],[])
+        assert audit.get("assessment_id"),audit
+        assert not any(i["level"]=="BLOCKER" for i in audit["issues"]),audit
+        bridge.runMultiTarget(["x"],["a","b"],"multioutput_regression","linear",[],audit["assessment_id"],"Synthetic linear fixture: expected correlation reviewed")
         until(lambda:not bridge.prepBusy)
         assert bridge.labSummary.get("validation_mode")=="random_holdout_75_25",bridge.labSummary
         assert bridge.labSummary["per_target"][0]["MAE"]<1e-8

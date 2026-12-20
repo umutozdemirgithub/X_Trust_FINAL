@@ -49,6 +49,8 @@ def fit_final(records, prepared, roles, registry, protocol, receipt, index, *, a
                    parameters=params, features=features,  receipt_sha256=receipt['sha256'],
                    pipeline_id=config['pipeline_id'], source=config['source'],
                    train_ids_sha256=digest(sorted(ids)))
+    if 'scientific_audit_approval' in result:
+        payload['scientific_audit_approval'] = result['scientific_audit_approval']
     if knn:
         payload.update(schema='xtrust-knn-final-v1', task=task, samples=np.asarray(x).tolist(), labels=np.asarray(y).tolist(), classes=model.classes_.tolist(), contains_training_data=True)
     elif request['name'] == 'dnn':

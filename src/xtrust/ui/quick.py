@@ -4,7 +4,7 @@ import re
 import json
 import psutil
 from pathlib import Path
-from PySide6.QtCore import QObject, Property, Signal, Slot, QUrl, QTimer, QThread
+from PySide6.QtCore import QStandardPaths, QObject, Property, Signal, Slot, QUrl, QTimer, QThread
 from PySide6.QtWidgets import QApplication, QFileDialog
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtQuickControls2 import QQuickStyle
@@ -24,13 +24,15 @@ from xtrust.application.scientific_audit import audit_receipt, export_receipt, a
 from xtrust.application.unified_catalog import unified_specs
 from xtrust.application.model_selection import ManualSelection, preflight as selection_preflight, locked_selection_protocol, catalog_metadata
 from xtrust.application.model_search import prepare_search, run_search, preset as search_preset, objectives as search_objectives, export_search, SearchCancelled
+from xtrust.application.training_gateway import run_approved_queue, run_approved_search
 from xtrust.application.training_studio import prepare_search_handoff, run_search_handoff, prepare_manual_handoff, begin_manual_handoff, finish_manual_handoff, fail_manual_handoff, run_queue
 from xtrust.application.training_receipt import make_receipt
 from xtrust.application.training_report import export_training_report
 from xtrust.application.candidate_registry import CandidateRegistry, CHANNELS as CANDIDATE_CHANNELS
 from xtrust.application.comparison import compare, METRICS
 from xtrust.application.comparison_export import export_comparison
-from xtrust.application.multioutput import run_csv_multi_holdout, export_holdout_report
+from xtrust.application.multioutput import export_holdout_report
+from xtrust.application.multioutput_gateway import assess_holdout, csv_records, run_approved_csv
 from xtrust.application.scientific import report
 from xtrust.application.analysis_scope import training_snapshot, exploratory_snapshot, split_training_snapshot
 from xtrust.application.advanced_analysis import advanced_json
@@ -96,7 +98,7 @@ class LabThread(QThread):
         try:
             if self.task is compare:
                 self.ready.emit(self.task(*self.args[:-2], protocol=self.args[-2], feature_context=self.args[-1], progress=self.progress.emit, cancelled=self.isInterruptionRequested))
-            elif self.task in (run_search_handoff, run_queue):
+            elif self.task in (run_search_handoff, run_queue, run_approved_queue, run_approved_search):
                 self.ready.emit(self.task(*self.args, lifecycle=self.lifecycle.emit, cancelled=self.isInterruptionRequested))
             elif self.task is run_search:
                 self.ready.emit(self.task(*self.args, progress=self.progress.emit, cancelled=self.isInterruptionRequested))
@@ -104,7 +106,10 @@ class LabThread(QThread):
         except (ValueError,ArithmeticError,TypeError,KeyError,OSError,IndexError,RecursionError,ImportError,RuntimeError) as exc:self.failed.emit(str(exc))
 
 
-from xtrust.application.sequence_training import run_csv_sequence, normalize_ui_features, validate_sequence_roles
+from xtrust.application.sequence_training import normalize_ui_features, validate_sequence_roles
+from xtrust.application.sequence_audit import assess as assess_sequence
+from xtrust.application.sequence_gateway import run_approved_sequence
+from functools import partial
 from xtrust.application.sequence_training import sequence_specs
 
 
@@ -147,6 +152,7 @@ class Bridge(QObject):
         self.training_worker = None
         self.training_ticket = None
         self.training_channel = "search"
+        self.independent_result = {}
         self.training_receipt = None
         self.training_event = {}
         self.training_history = []
@@ -336,19 +342,32 @@ class Bridge(QObject):
     def cnnSpecs(self, task):
         return sequence_specs(task)[0]["parameters"]
 
+    @Slot(str,int,"QVariantList",int,int,"QVariantMap",int,bool,int,int,result="QVariantMap")
+    def assessCNN(self, task, target, features, time, group, values, seed, arena, train_pct, val_pct):
+        if not self.explorer or self._any_busy():
+            return {"error": "Dataset unavailable or busy"}
+        try:
+            features = normalize_ui_features(features, len(self.data["columns"]))
+            self.role_registry.require_cnn(self.data["sha256"], target, features, time, group)
+            return assess_sequence(self.explorer.records, self.data["columns"], task, target, features, time, group, dict(values), seed, arena, train_pct, val_pct)
+        except (ValueError, TypeError, RuntimeError, KeyError) as exc:
+            return {"error": str(exc)}
+
     @Slot(str,int,"QVariantList",int,int,"QVariantMap",int,bool,int,int)
-    def runCNN(self, task, target, features, time, group, values, seed, arena, train_pct, val_pct):
+    @Slot(str,int,"QVariantList",int,int,"QVariantMap",int,bool,int,int,str,str)
+    def runCNN(self, task, target, features, time, group, values, seed, arena, train_pct, val_pct, assessment_id="", reason=""):
         if not self.explorer or self._any_busy():
             return
         self.cnn_result = {}; self.cnn_error = ""
         try:
+            self._require_open_holdout()
             features = normalize_ui_features(features, len(self.data["columns"]))
             validate_sequence_roles(target, features, time, group, len(self.data["columns"]))
             roles = self.role_registry.require_cnn(self.data["sha256"], target, features, time, group)
         except (ValueError, TypeError) as exc:
             self._cnn_failed(str(exc))
             return
-        self.cnn_worker = LabThread(run_csv_sequence, (self.explorer.records, self.data["columns"], task, target, list(features), time, group, dict(values), seed, arena, train_pct, val_pct), self)
+        self.cnn_worker = LabThread(partial(run_approved_sequence, assessment_id=assessment_id, reason=reason), (self.explorer.records, self.data["columns"], task, target, list(features), time, group, dict(values), seed, arena, train_pct, val_pct), self)
         try:
             self._workflow_start("cnn", dict(role_identity=roles.identity,task=task,target=target,features=list(features),timestamp=time,group=group,parameters=dict(values),seed=seed,arena=arena,train_pct=train_pct,validation_pct=val_pct))
         except (ValueError, TypeError, KeyError, RuntimeError) as exc:
@@ -863,7 +882,7 @@ class Bridge(QObject):
         self.lab_message={}
         self.workflow.clear("comparison")
         self.workflow.clear("multi")
-        self.lab_channel = {compare:"comparison", run_csv_multi_holdout:"multi", plan_validation:"validation"}.get(task)
+        self.lab_channel = {compare:"comparison", run_approved_csv:"multi", plan_validation:"validation"}.get(task)
         self.lab_worker=LabThread(task,args,self)
         if self.lab_channel:
             try:
@@ -1006,21 +1025,38 @@ class Bridge(QObject):
     def modelHistory(self):
         return [{k:r[k] for k in ("id","model","task","mode","target","created_utc","elapsed_ms")} for r in self.model_history]
 
+    def _multi_context(self, features, targets, protected):
+        if not self.explorer or self._any_busy():
+            raise ValueError("No idle dataset")
+        roles = self.role_registry.publish_multi(self.data["sha256"], list(features), list(targets))
+        protected = sorted(set(protected) | {roles.columns[i] for i in (roles.identifier, roles.group, roles.timestamp) if i >= 0})
+        return roles, protected
+
+    @Slot("QVariantList", "QVariantList", "QVariantList", result="QVariantMap")
+    def assessMultiTarget(self, features, targets, protected):
+        try:
+            roles, protected = self._multi_context(features, targets, protected)
+            return assess_holdout(csv_records(self.explorer.records, self.data["columns"], features, targets), features, targets, protected_columns=protected)
+        except (ValueError, TypeError, KeyError) as exc:
+            return {"error": str(exc)}
+
     @Slot("QVariantList", "QVariantList", str, str)
     @Slot("QVariantList", "QVariantList", str, str, "QVariantList")
-    def runMultiTarget(self, features, targets, task, name, protected=()):
+    @Slot("QVariantList", "QVariantList", str, str, "QVariantList", str, str)
+    def runMultiTarget(self, features, targets, task, name, protected=(), assessment_id="", reason=""):
         if not self.explorer or self._any_busy():
             return
-        self.lab_message = {}
         try:
-            roles = self.role_registry.publish_multi(self.data["sha256"], list(features), list(targets))
-            protected = sorted(set(protected) | {roles.columns[i] for i in (roles.identifier, roles.group, roles.timestamp) if i >= 0})
-        except (ValueError, TypeError) as exc:
+            self._require_open_holdout()
+            roles, protected = self._multi_context(features, targets, protected)
+            if not assessment_id:
+                raise ValueError("Explicit multi-target audit approval required")
+        except (ValueError, TypeError, KeyError) as exc:
             self.workflow.fail("multi")
             self.lab_message = {"error": str(exc)}
             self.workflowChanged.emit(); self.prepChanged.emit()
             return
-        self._lab_start(run_csv_multi_holdout, (self.explorer.records, self.data["columns"], list(features), list(targets), task, 42, name, list(protected)),dict(features=list(features),targets=list(targets),task=task,seed=42,model=name,protected=list(protected),role_identity=roles.identity))
+        self._lab_start(run_approved_csv, (self.explorer.records, self.data["columns"], list(features), list(targets), task, name, protected, assessment_id, reason), dict(features=list(features),targets=list(targets),task=task,seed=42,model=name,protected=protected,role_identity=roles.identity,assessment_id=assessment_id))
 
     @Slot(bool, result=str)
     def exportMultiTarget(self, turkish):
@@ -1084,12 +1120,13 @@ class Bridge(QObject):
                            feature_draft=None, feature_approval=None, test_confirmed=False):
         if self.prep_result is None or self.explorer is None or self._any_busy() or not self.workflow.current("prep"):
             raise ValueError("Current fitted dataset and idle workflow required")
+        self._require_open_holdout()
         roles = self.role_registry.require_model(self.data["sha256"], self.prep_result.manifest, self.prep_result.manifest.get("role_identity"))
         protocol = self.protocol_registry.require(self.data["sha256"], roles.identity)
         approval = self.pipeline_registry.require(self.prep_result, roles)
         self._require_workflow_audit()
-        if mode=="test" and not test_confirmed:
-            raise ValueError("Independent test requires explicit confirmation.")
+        if mode=="test":
+            raise ValueError("Independent test is reserved for the final evaluation gateway.")
         checked = selection_preflight(self.prep_result,protocol,task,models,mode,k,seed,gap,
                      comparison=comparison,metrics=metrics,roles=roles,pipeline_registry=self.pipeline_registry,
                      feature_draft=feature_draft,feature_approval=feature_approval)
@@ -1176,6 +1213,7 @@ class Bridge(QObject):
             return
         self.search_error="";self.search_progress={}
         try:
+            self._require_open_holdout()
             self._require_workflow_audit()
             if not 0<len(draft)<=50000:raise ValueError("Search draft size exceeded")
             def unique(pairs):
@@ -1243,6 +1281,7 @@ class Bridge(QObject):
         self.searchChanged.emit();self.prepChanged.emit()
 
     def _training_context(self):
+        self._require_open_holdout()
         self._require_workflow_audit()
         roles = self.role_registry.require_model(self.data["sha256"], self.prep_result.manifest, self.prep_result.manifest.get("role_identity"))
         protocol = self.protocol_registry.require(self.data["sha256"], roles.identity)
@@ -1286,7 +1325,7 @@ class Bridge(QObject):
             args = (*context, self.candidate_registry, self.workflow, run)
             handoff = prepare_manual_handoff(*args)
             self.training_ticket = begin_manual_handoff(*args, handoff)
-            self.training_worker = LabThread(run_queue, (self.explorer.records, *context, handoff["queue"]), self)
+            self.training_worker = LabThread(run_approved_queue, (self.workflow_audit, self._audit_context(), self._require_workflow_audit().receipt, handoff["queue"]), self)
             self.training_worker.lifecycle.connect(self._training_event)
             self.training_worker.ready.connect(self._training_ready)
             self.training_worker.failed.connect(self._training_failed)
@@ -1313,7 +1352,7 @@ class Bridge(QObject):
             receipt = self.provenance["search"]
             args = (*context, self.candidate_registry, self.workflow, receipt, report)
             handoff = prepare_search_handoff(*args)
-            self.training_worker = LabThread(run_search_handoff, (self.explorer.records, *args, handoff), self)
+            self.training_worker = LabThread(run_approved_search, (self.workflow_audit, self._audit_context(), self._require_workflow_audit().receipt, self.candidate_registry, receipt, report, handoff), self)
             self.training_worker.lifecycle.connect(self._training_event)
             self.training_worker.ready.connect(self._training_ready)
             self.training_worker.failed.connect(self._training_failed)
@@ -1337,6 +1376,8 @@ class Bridge(QObject):
             if self.training_worker.isInterruptionRequested() or not self.workflow.current("prep") or (self.training_ticket is None and not self.workflow.current("search")):
                 raise ValueError("Training cancelled or stale")
             receipt = make_receipt(result, *self._training_context())
+            from xtrust.application.provenance_chain import require_training_approval
+            require_training_approval(receipt, self._require_workflow_audit().receipt)
             if self.training_ticket is not None:
                 completed = finish_manual_handoff(self.candidate_registry, self.workflow, self.training_ticket, result)
                 self.provenance[self.training_channel] = completed["receipt"]
@@ -1373,6 +1414,65 @@ class Bridge(QObject):
             return []
         return [r["name"] for r in self.training_receipt["payload"]["result"]["configuration"]["requests"]]
 
+    def _require_open_holdout(self):
+        from xtrust.application.independent_test import require_open_holdout
+        try:
+            require_open_holdout(self._holdout_ledger(), self.data.get("sha256"))
+        except OSError as exc:
+            raise ValueError("Holdout ledger unavailable") from exc
+
+    def _holdout_ledger(self):
+        location = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.GenericDataLocation)
+        if not location:
+            raise ValueError("Persistent local data directory unavailable")
+        return Path(location) / "XTrust" / "independent-test-v1"
+
+    @Slot(result=str)
+    def independentTestStatus(self):
+        from xtrust.application.independent_test import holdout_status
+        try:
+            return holdout_status(self._holdout_ledger(), self.data.get("sha256"))
+        except (ValueError, OSError):
+            return "UNAVAILABLE"
+
+    @Property(str, notify=trainingChanged)
+    def independentTestReport(self):
+        return json.dumps(self.independent_result, ensure_ascii=False, indent=2) if self.independent_result else ""
+
+    @Slot(int, bool, bool)
+    def evaluateFinalCandidate(self, index, confirmed, consent):
+        from xtrust.application.independent_test import evaluate_once
+        if self._any_busy() or not confirmed or not 0 <= index < len(self.finalCandidates):
+            return
+        try:
+            context = self._training_context()
+            ledger = self._holdout_ledger()
+            if self.independentTestStatus() != "AVAILABLE":
+                raise ValueError("Independent test unavailable or already reserved")
+            audit_context = self._audit_context()
+            approval = self._require_workflow_audit()
+            def require_audit():
+                if self.workflow_audit.require(*audit_context) != approval:
+                    raise ValueError("Scientific approval changed")
+                return approval.receipt
+            task = partial(evaluate_once, self.explorer.records, *context, self.training_receipt, index,
+                           ledger=ledger, require_audit=require_audit, confirmed=True, allow_training_data=consent)
+            self.independent_result = {}
+            self.training_error = ""
+            self.training_worker = LabThread(task, (), self)
+            self.training_worker.ready.connect(self._independent_test_ready)
+            self.training_worker.failed.connect(self._final_bundle_failed)
+            self.training_worker.finished.connect(self._training_finished)
+            self.training_worker.start()
+            self.trainingChanged.emit(); self.prepChanged.emit()
+        except (ValueError, TypeError, KeyError, RuntimeError, OSError) as exc:
+            self._final_bundle_failed(str(exc))
+
+    @Slot(object)
+    def _independent_test_ready(self, result):
+        self.independent_result = result
+        self.trainingChanged.emit()
+
     @Slot(int, bool, bool)
     def saveFinalBundle(self, index, consent, turkish):
         from xtrust.application.final_model import fit_final, bind_replay, export_bundle
@@ -1392,6 +1492,8 @@ class Bridge(QObject):
             self._final_bundle_failed(str(exc))
             return
         def task():
+            from xtrust.application.provenance_chain import require_training_approval
+            require_training_approval(self.training_receipt, self._require_workflow_audit().receipt)
             artifact = fit_final(self.explorer.records, *context, self.training_receipt, index, allow_training_data=consent)
             bundle = bind_replay(artifact, *context[:3])
             export_bundle(path, bundle, allow_sensitive=consent)

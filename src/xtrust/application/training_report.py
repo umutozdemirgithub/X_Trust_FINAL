@@ -22,6 +22,7 @@ def training_report(receipt, *context):
         'schema': 'xtrust-training-report-v1',
         'receipt_sha256': receipt['sha256'],
         'scope': 'validation_only',
+        'scientific_audit_approval': result.get('scientific_audit_approval'),
         'outer_test_used': False,
         'outer_validation_used': False,
         'configuration_sha256': result['configuration_sha256'],

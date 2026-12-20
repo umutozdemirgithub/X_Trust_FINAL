@@ -38,6 +38,11 @@ def check():
             assert bridge.profile.get("rows")==160
             root.setProperty("rolesPage",True)
             obj("prepTarget").setProperty("currentIndex",4)
+            click("continueDataAnalysis")
+            state["phase"]=-10
+            return
+        elif phase==-10:
+            if bridge.scienceBusy or bridge.workflowStatus.get("analysis_preview")!="CURRENT":return
             click("continuePreprocessing");click("runPreprocessing");state["phase"]=-2
         elif phase==-2:
             assert bridge.prepSummary,bridge.prepError

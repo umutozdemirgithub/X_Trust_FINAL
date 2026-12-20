@@ -35,7 +35,13 @@ def check():
         if phase==0:
             root.setProperty("rolesPage",True)
             setp("prepTarget","currentIndex",4)
+            click("continueDataAnalysis")
+            phase=-10
+            return
+        elif phase==-10:
+            if bridge.scienceBusy or bridge.workflowStatus.get("analysis_preview")!="CURRENT":return
             click("continuePreprocessing")
+            phase=0
             setp("prepMode","currentIndex",2)
             for i in range(3):
                 setp("prepFeature","currentIndex",i);setp("prepMethod","currentIndex",3);click("prepAdd")

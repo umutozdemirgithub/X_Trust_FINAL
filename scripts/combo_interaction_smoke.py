@@ -34,12 +34,40 @@ def require_item(name):
     assert item is not None, f'{name}: missing from QObject and visual trees'
     return item
 
+def mouse_click(item, name):
+    # QML visible/enabled do not imply that a control is inside a ScrollView.
+    # Move each ancestor Flickable so the real mouse reaches the control.
+    assert item.property('visible') and item.property('enabled'), name
+    center=QPointF(item.width()/2,item.height()/2)
+    ancestor=item.parentItem()
+    while ancestor is not None:
+        if ancestor.metaObject().indexOfProperty('contentY')>=0 and ancestor.metaObject().indexOfProperty('contentHeight')>=0:
+            y=item.mapToItem(ancestor,center).y()
+            height=ancestor.height()
+            if y<0 or y>=height:
+                origin=float(ancestor.property('originY') or 0)
+                end=max(origin,origin+float(ancestor.property('contentHeight'))-height)
+                desired=float(ancestor.property('contentY'))+y-height/2
+                ancestor.setProperty('contentY',max(origin,min(end,desired)))
+                QTest.qWait(250)
+        ancestor=ancestor.parentItem()
+    ancestor=item.parentItem()
+    while ancestor is not None:
+        if ancestor.property('clip'):
+            local=item.mapToItem(ancestor,center)
+            assert 0<=local.x()<ancestor.width() and 0<=local.y()<ancestor.height(), (
+                name,'clipped',ancestor.objectName(),local.x(),local.y(),ancestor.width(),ancestor.height())
+        ancestor=ancestor.parentItem()
+    p=item.mapToScene(center)
+    assert 0<=p.x()<root.width() and 0<=p.y()<root.height(),(name,'outside window',p.x(),p.y())
+    print(f'CLICK {name}: {p.x():.1f}, {p.y():.1f}',flush=True)
+    QTest.mouseClick(root,Qt.MouseButton.LeftButton,Qt.KeyboardModifier.NoModifier,QPoint(round(p.x()),round(p.y())))
+
 def exercise(name):
     item=require_item(name)
     assert item.property('visible') and item.property('enabled'),name
     old=item.property('currentIndex'); assert item.property('count')>1,name
-    p=item.mapToScene(QPointF(item.width()/2,item.height()/2))
-    QTest.mouseClick(root,Qt.MouseButton.LeftButton,Qt.KeyboardModifier.NoModifier,QPoint(round(p.x()),round(p.y())))
+    mouse_click(item,name)
     QTest.qWait(350)
     assert item.property('interactionPopupVisible') and item.property('interactionPopupHeight')>0,name
     QTest.keyClick(root,Qt.Key.Key_Down if old<item.property('count')-1 else Qt.Key.Key_Up)
@@ -58,20 +86,29 @@ assert bridge.profile.get('rows')==600
 def click_nav(name):
     item=require_item('nav_'+name)
     assert item.property('visible'),name
-    p=item.mapToScene(QPointF(item.width()/2,item.height()/2))
-    QTest.mouseClick(root,Qt.MouseButton.LeftButton,Qt.KeyboardModifier.NoModifier,QPoint(round(p.x()),round(p.y())))
+    mouse_click(item,name)
     QTest.qWait(400)
 click_nav('data')
 item=require_item('hubTab3')
 assert item.property('visible')
-p=item.mapToScene(QPointF(item.width()/2,item.height()/2))
-QTest.mouseClick(root,Qt.MouseButton.LeftButton,Qt.KeyboardModifier.NoModifier,QPoint(round(p.x()),round(p.y())))
+mouse_click(item,'hubTab3')
 QTest.qWait(400)
 assert root.property('rolesPage') and not root.property('prepPage')
 assert not require_item('prepMode').property('visible')
 exercise('prepTarget')
 selected=require_item('prepTarget').property('currentIndex')
 assert require_item('prepTimestamp').property('visible')
+assert not require_item('nav_prep').property('stageAllowed')
+button=require_item('continueDataAnalysis')
+assert button.property('visible') and button.property('enabled')
+mouse_click(button,'continueDataAnalysis')
+QTest.qWait(300)
+assert root.property('sciencePage'), 'Continue to Data Analysis: click did not navigate' 
+for _ in range(200):
+    QTest.qWait(100)
+    if not bridge.scienceBusy and bridge.workflowStatus.get('analysis_preview')=='CURRENT': break
+assert root.property('sciencePage') and bridge.workflowStatus.get('analysis_preview')=='CURRENT', (bridge.workflowStatus,bridge.analysisPreviewEnabled,bridge.scienceError)
+assert require_item('nav_prep').property('stageAllowed')
 click_nav('prep')
 assert root.property('prepPage') and not root.property('rolesPage')
 assert not require_item('prepTarget').property('visible')
@@ -83,8 +120,7 @@ pane=require_item('preprocessingPane')
 assert pane.property('tab')==0,'Expected Split tab before clicking Pipeline'
 button=require_item('prepTab1')
 assert button.property('visible') and button.property('enabled'),'Pipeline tab not interactive'
-p=button.mapToScene(QPointF(button.width()/2,button.height()/2))
-QTest.mouseClick(root,Qt.MouseButton.LeftButton,Qt.KeyboardModifier.NoModifier,QPoint(round(p.x()),round(p.y())))
+mouse_click(button,'prepTab1')
 for _ in range(20):
     QTest.qWait(100)
     if pane.property('tab')==1 and require_item('prepMethod').property('visible'):

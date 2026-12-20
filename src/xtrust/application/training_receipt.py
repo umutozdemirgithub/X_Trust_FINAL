@@ -27,6 +27,9 @@ def make_receipt(result, prepared, roles, registry, protocol):
                 or run['outer_test_used'] or run['outer_validation_used']
                 or digest([(sorted(f['train_ids']), sorted(f['evaluation_ids'])) for f in run['folds']]) != result['membership_sha256']):
             raise ValueError('Training experiment mismatch')
+    if 'scientific_audit_approval' in result:
+        from xtrust.application.provenance_chain import verify_approval
+        verify_approval(result['scientific_audit_approval'])
     payload = dict(schema='xtrust-training-receipt-v1', scope='validation_only', executable_model=False,
                    result=deepcopy(result))
     return dict(payload=payload, sha256=digest(payload))

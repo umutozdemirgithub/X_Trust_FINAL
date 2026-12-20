@@ -7,6 +7,8 @@ import subprocess
 import sys
 import tempfile
 
+from xtrust.application.workflow import CHANNELS
+
 SCALES=(1.0,1.25,1.5,1.75,2.0)
 RELEASE="HF06-K13-CANDIDATE"
 
@@ -15,7 +17,7 @@ def validate(report, scale):
     return (report["release"]==RELEASE and RELEASE in report["title"]
             and report["visible"] is True and report["workflow_ready"] is True
             and set(report["required_objects"])==required and all(report["required_objects"].values())
-            and set(report["workflow_status"])=={"prep","model","comparison","cnn","multi","validation","science","search"}
+            and set(report["workflow_status"])==set(CHANNELS)
             and set(report["workflow_status"].values())=={"NOT_RUN"}
             and report["width"]>=report["minimum_width"] and report["height"]>=report["minimum_height"]
             and abs(report["device_pixel_ratio"]-scale)<.05)

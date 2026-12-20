@@ -29,7 +29,15 @@ class GateWiringTests(unittest.TestCase):
         source = (ROOT / "src/xtrust/ui/Studio.qml").read_text(encoding="utf-8")
         for action in ("runSearch", "trainSearchWinner", "trainManualReady", "stageModelCandidates", "runComparison", "runModel"):
             line = next(line for line in source.splitlines() if f'objectName:"{action}"' in line)
-            self.assertIn("enabled:backend.workflowAuditApproved&&", line)
+            self.assertIn("enabled:win.developmentOpen&&", line)
+            if action == "trainManualReady":
+                self.assertIn("&&modelPane.manualQueueReady", line)
+                ready = next(row for row in source.splitlines() if "property bool manualQueueReady:" in row)
+                self.assertIn("lockedCvReady", ready)
+                locked = next(row for row in source.splitlines() if "property bool lockedCvReady:" in row)
+                self.assertIn("backend.workflowAuditApproved", locked)
+            else:
+                self.assertIn("&&backend.workflowAuditApproved&&", line)
         self.assertIn('objectName:"workflowAuditApprovalPanel"', source)
         self.assertIn('objectName:"workflowAuditReason"', source)
 

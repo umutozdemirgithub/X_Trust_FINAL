@@ -10,6 +10,7 @@ import pytest
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
 from hf06_acceptance import verify_candidate, review_evidence, stage_names, RELEASE
 from hf06_startup_matrix import validate, SCALES
+from xtrust.application.workflow import Workflow
 
 def test_source_rejects_unmanifested_and_changed_code(tmp_path):
     src=tmp_path/"src";src.mkdir()
@@ -60,8 +61,15 @@ def test_tampered_or_promoted_evidence_rejected(tmp_path,kwargs):
 def test_simulated_startup_contract():
     r=dict(release=RELEASE,title="Research Studio "+RELEASE,visible=True,workflow_ready=True,
            required_objects={k:True for k in ("preprocessingPane","modelPane","cnnTrainingPane","scientificAuditPanel")},
-           workflow_status={k:"NOT_RUN" for k in ("prep","model","comparison","cnn","multi","validation","science","search")},
+           workflow_status=Workflow().snapshot(),
            width=1440,height=900,minimum_width=760,minimum_height=650,device_pixel_ratio=1.25)
     assert len(SCALES)==5 and validate(r,1.25)
     assert not validate(r,1.5)
+    assert r["workflow_status"].pop("analysis_preview") == "NOT_RUN"
+    assert not validate(r,1.25)
+    r["workflow_status"]["analysis_preview"] = "NOT_RUN"
+    r["workflow_status"]["unexpected"] = "NOT_RUN"
+    assert not validate(r,1.25)
+    del r["workflow_status"]["unexpected"]
+    assert validate(r,1.25)
     r["title"]="HF06-G11-CANDIDATE";assert not validate(r,1.25)

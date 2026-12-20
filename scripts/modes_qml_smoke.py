@@ -32,7 +32,13 @@ def check():
             root.setProperty("rolesPage",True)
             setp("prepTarget","currentIndex",5)
             # Keep a numeric auxiliary and a mixed feature for review.
+            click("continueDataAnalysis")
+            phase=-10
+            return
+        elif phase==-10:
+            if bridge.scienceBusy or bridge.workflowStatus.get("analysis_preview")!="CURRENT":return
             click("continuePreprocessing")
+            phase=0
             setp("preprocessingWorkflowMode","currentIndex",0)
             click("runPreprocessing")
         elif phase==1:

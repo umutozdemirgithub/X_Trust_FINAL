@@ -33,7 +33,13 @@ def check():
             root.setProperty("width",1440);root.setProperty("height",900)
             root.setProperty("rolesPage",True)
             setp("prepTarget","currentIndex",5)
+            click("continueDataAnalysis")
+            phase=-10
+            return
+        elif phase==-10:
+            if bridge.scienceBusy or bridge.workflowStatus.get("analysis_preview")!="CURRENT":return
             click("continuePreprocessing")
+            phase=0
             setp("preprocessingWorkflowMode","currentIndex",2)
             setp("preprocessingPane","tab",1)
             setp("prepMethodFamily","currentIndex",1)
