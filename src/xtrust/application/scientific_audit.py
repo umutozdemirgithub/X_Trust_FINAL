@@ -161,6 +161,10 @@ def audit_receipt(prepared, workflow, provenance, pipeline_id=None, protocol=Non
                 raise ValueError("Current run provenance mismatch: "+channel)
             if channel in ("model", "comparison", "validation", "science", "search") and run.get("upstream_run_id") != prep["run_id"]:
                 raise ValueError("Current run upstream mismatch: "+channel)
+            if channel == "analysis_preview":
+                cfg = run["configuration"]
+                if cfg.get("scope") != "train_only_preview" or cfg.get("split_id") != split.split_id or run.get("upstream_run_id") != prep["run_id"]:
+                    raise ValueError("Current preview analysis upstream or scope mismatch")
             row.update({k:run.get(k) for k in ("run_id","created_utc","configuration_sha256","artifact_kind","artifact_sha256","upstream_run_id","runtime")})
         ledger.append(row)
     result = dict(schema=SCHEMA, scope="outer_train_only_advice", source_sha256=source,

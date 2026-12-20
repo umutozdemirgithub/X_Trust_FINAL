@@ -95,13 +95,16 @@ def dashboard(explorer, profile, a, b):
                 charts=charts, chartMeta=chart_meta, matrix=matrix, matrixLabels=[cols[i] for i in indices],
                 numericColumns=len(numeric), quality=quality, advice=advice,
                 rows=len(rows), duplicates=profile["duplicates"], missing=sum(profile["missing"]),
-                sha256=profile["sha256"], scope=profile.get("scope", "exploratory_full_data"))
+                sha256=profile["sha256"], scope=profile.get("scope", "exploratory_full_data"),
+                split_id=profile.get("split_id"), validation_id=profile.get("validation_id"))
 
 
 def report_text(d, turkish=False):
     def t(en,tr): return tr if turkish else en
     lines=[t("X-Trust | Scientific report","X-Trust | Bilimsel rapor"),
-           (t("Scope: training partition only", "Kapsam: yalnızca eğitim bölümü") if d.get("scope")=="train_only" else t("Scope: full original dataset (read-only)","Kapsam: orijinal veri setinin tamamı (salt okunur)")),
+           ({"train_only":t("Scope: training partition only", "Kapsam: yalnızca eğitim bölümü"),
+             "train_only_preview":t("Scope: training-only preview · validation not approved", "Kapsam: yalnız eğitim önizlemesi · doğrulama onaylanmadı"),
+             "exploratory_full_data":t("Scope: exploratory full dataset · not independent evaluation", "Kapsam: keşifsel tüm veri · bağımsız değerlendirme değildir")}.get(d.get("scope"),t("Scope: unspecified", "Kapsam: belirtilmedi"))),
            "SHA-256: "+d["sha256"], t("Selected variables: ","Seçilen değişkenler: ")+d["column"]+" / "+d["comparison"],
            t("Rows / Missing cells / Duplicate rows: ","Satır / Eksik hücre / Tekrar satır: ")+f"{d['rows']} / {d['missing']} / {d['duplicates']}",
            "",t("Descriptive statistics","Betimsel istatistikler")]
@@ -117,5 +120,5 @@ def report_text(d, turkish=False):
     lines += [f"{k}: {v if v is not None else '—'}" for k,v in d["correlation"].items()]
     lines += ["",t("Smart Advisor (rules, not causal claims)","Akıllı Danışman (kurallar, nedensel iddia değil)")]
     for a in d["advice"]: lines.append(a[1 if turkish else 0]+": "+a[3 if turkish else 2])
-    lines += ["",t("Sample SD/variance (n−1); linear quartiles; IQR 1.5×; z-score > 3. Charts may be sampled; metrics are full-data.","Örneklem std/varyans (n−1); doğrusal çeyrekler; IQR 1.5×; z-skoru > 3. Grafikler örneklenebilir; metrikler tam veridir.")]
+    lines += ["",t("Sample SD/variance (n−1); linear quartiles; IQR 1.5×; z-score > 3. Charts may be sampled; metrics use all observations in the declared scope.","Örneklem std/varyans (n−1); doğrusal çeyrekler; IQR 1.5×; z-skoru > 3. Grafikler örneklenebilir; metrikler belirtilen kapsamdaki tüm gözlemleri kullanır.")]
     return "\n".join(lines)

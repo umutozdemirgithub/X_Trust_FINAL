@@ -16,7 +16,7 @@ class StageReadiness:
 
 
 def inspect_readiness(workflow, roles, pipelines, protocols, *, dataset_id, prepared,
-                      busy=False):
+                      busy=False, audit_gate=None, records=None):
     """Compute first four stage states from real, current registry evidence.
 
     A busy workflow never advertises an executable READY stage. A stale snapshot
@@ -55,8 +55,17 @@ def inspect_readiness(workflow, roles, pipelines, protocols, *, dataset_id, prep
         training_plan(protocol, prepared, "holdout", 0, 0, 0)
     except (ValueError, TypeError, KeyError, AttributeError):
         return hub, analysis, StageReadiness("preprocessing", "BLOCKED" if busy else "READY", "protocol_approval_required"), StageReadiness("model_selection", "BLOCKED", "protocol_approval_required")
-    # This is intentionally not a final gate: K14-06 will require an audit
-    # decision bound to these exact identities. Fail closed until implemented.
-    return (hub, analysis,
-            StageReadiness("preprocessing", "BLOCKED", "audit_gate_pending"),
-            StageReadiness("model_selection", "BLOCKED", "audit_gate_pending"))
+    from xtrust.application.workflow_audit_gate import WorkflowAuditGate
+    if not isinstance(audit_gate, WorkflowAuditGate) or records is None:
+        reason = "audit_gate_pending"
+    else:
+        try:
+            audit_gate.require(records, prepared, workflow, roles, pipelines, protocols, dataset_id)
+        except (ValueError, TypeError, KeyError, AttributeError, ImportError, ArithmeticError):
+            reason = "audit_approval_required"
+        else:
+            return (hub, analysis, StageReadiness("preprocessing", "COMPLETE", "protocol_and_audit_current"),
+                    StageReadiness("model_selection", "BLOCKED" if busy else "READY",
+                                   "work_in_progress" if busy else "protocol_and_audit_current"))
+    return (hub, analysis, StageReadiness("preprocessing", "BLOCKED", reason),
+            StageReadiness("model_selection", "BLOCKED", reason))

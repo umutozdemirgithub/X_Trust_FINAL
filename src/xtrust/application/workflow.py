@@ -6,8 +6,8 @@ still requires a fresh run (conservative scientific provenance).
 """
 from dataclasses import dataclass
 
-CHANNELS = ("prep", "model", "comparison", "cnn", "multi", "validation", "science", "search")
-FITTED_DEPENDENTS = ("model", "comparison", "validation", "search")
+CHANNELS = ("prep", "model", "comparison", "cnn", "multi", "validation", "science", "search", "analysis_preview")
+FITTED_DEPENDENTS = ("model", "comparison", "validation", "search", "science", "analysis_preview")
 
 
 @dataclass
@@ -50,7 +50,7 @@ class Workflow:
         if identity == self.protocol_identity:
             return False
         self.protocol_identity = identity
-        self._invalidate(("model", "comparison", "cnn", "multi", "science", "search"))
+        self._invalidate(("model", "comparison", "cnn", "multi", "science", "search", "analysis_preview"))
         return True
 
     def update(self, name, config):

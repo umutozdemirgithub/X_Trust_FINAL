@@ -38,7 +38,7 @@ def audit_leakage(records, prepared, protocol=None):
     if (m.get('fit_scope') != 'train_only' and not causal_scope) or m.get('retrospective_future_values'):
         flag('unsafe_preprocessing_scope')
     target = columns.index(m['target'])
-    protected = set(m.get('excluded_features') or []) | {m.get(k) for k in ('target','group_column','timestamp_column','identifier_column')}
+    protected = {columns[i] for i in (m.get('excluded_features') or [])} | {m.get(k) for k in ('target','group_column','timestamp_column','identifier_column')}
     dropped = {columns[s['column']] for s in m['pipeline_spec'] if s['method']=='drop'}
     features = [j for j,c in enumerate(columns) if c not in protected | dropped]
     def check_keys(kind, key):

@@ -28,6 +28,7 @@ ApplicationWindow {
             localeSwitching=false
             prepPane.publishRoles()
             syncWorkflow("science",sciencePane.configSignature)
+            syncWorkflow("analysis_preview",sciencePane.configSignature)
             syncWorkflow("prep",prepPane.configSignature)
             syncWorkflow("validation",prepPane.validationSignature)
             syncWorkflow("model",modelPane.runSignature)
@@ -44,6 +45,7 @@ ApplicationWindow {
         workflowReady=true
         prepPane.publishRoles()
         syncWorkflow("science",sciencePane.configSignature)
+        syncWorkflow("analysis_preview",sciencePane.configSignature)
         syncWorkflow("prep",prepPane.configSignature)
         syncWorkflow("validation",prepPane.validationSignature)
         syncWorkflow("model",modelPane.runSignature)
@@ -244,8 +246,7 @@ ApplicationWindow {
         rolesPage = false
         scienceTab = tab
         sciencePage = true
-        if (cols.length && !backend.science.column && !backend.scienceBusy)
-            sciencePane.calculate()
+        Qt.callLater(function(){sciencePane.autoCalculate()})
     }
     function fmt(v) {
         return v === undefined || v === null ? "—" : typeof v === "number" ? Number(v.toPrecision(6)).toString() : String(v)
@@ -1018,18 +1019,30 @@ ApplicationWindow {
                 ScrollBar.vertical: SlimBar {}
                 ScrollBar.horizontal: SlimBar { policy: ScrollBar.AlwaysOff }
                 readonly property string configSignature: JSON.stringify([win.p.sha256||"",statA.currentIndex,statB.currentIndex])
-                onConfigSignatureChanged: win.syncWorkflow("science",configSignature)
-                property var d: backend.science
+                onConfigSignatureChanged: {
+                    win.syncWorkflow("science",configSignature)
+                    win.syncWorkflow("analysis_preview",configSignature)
+                }
+                readonly property string activeChannel: backend.approvedProtocolId ? "science" : "analysis_preview"
+                readonly property bool canCalculate: cols.length>0 && !backend.busy && !backend.scienceBusy && !backend.prepBusy && (activeChannel==="science" || backend.analysisPreviewEnabled)
+                property var d: activeChannel==="science" ? backend.science : backend.analysisPreview
+                onActiveChannelChanged: Qt.callLater(function(){sciencePane.autoCalculate()})
+                onCanCalculateChanged: if(canCalculate) Qt.callLater(function(){sciencePane.autoCalculate()})
+                function autoCalculate() {
+                    if (win.sciencePage && canCalculate && !d.column && win.workflow[activeChannel] !== "FAILED") calculate()
+                }
                 property var s: d.statistics || ({})
                 property var charts: d.charts || ({})
                 property string feedback: ""
                 function calculate() {
                     feedback = ""
-                    win.syncWorkflow("science",configSignature)
-                    backend.analyze(Math.max(0,statA.currentIndex),Math.max(0,statB.currentIndex))
+                    if (!canCalculate) return
+                    win.syncWorkflow(activeChannel,configSignature)
+                    if(activeChannel==="science") backend.analyze(Math.max(0,statA.currentIndex),Math.max(0,statB.currentIndex))
+                    else backend.analyzePreview(Math.max(0,statA.currentIndex),Math.max(0,statB.currentIndex))
                 }
                 function copyReport() {
-                    feedback=backend.copyScientificReport(win.turkish)?t("✓ Report copied to clipboard","✓ Rapor panoya kopyalandı"):t("Copy failed — calculate first","Kopyalanamadı — önce hesaplayın")
+                    feedback=(activeChannel==="science"?backend.copyScientificReport(win.turkish):backend.copyPreviewAnalysisReport(win.turkish))?t("✓ Report copied to clipboard","✓ Rapor panoya kopyalandı"):t("Copy failed — calculate first","Kopyalanamadı — önce hesaplayın")
                     feedbackTimer.restart()
                 }
                 Timer { id: feedbackTimer; interval: 5000; onTriggered: sciencePane.feedback="" }
@@ -1073,18 +1086,18 @@ ApplicationWindow {
                     Card {
                         Layout.fillWidth: true; implicitHeight: selectors.implicitHeight+24; border.color: accent
                         ColumnLayout { id: selectors; anchors.fill: parent; anchors.margins: 12
-                            Txt { text: t("Training partition only • approved protocol required","Yalnızca eğitim bölümü • onaylı protokol gerekli"); color: accent; font.bold: true; Layout.fillWidth: true; wrapMode: Text.Wrap }
+                            Txt { text: sciencePane.activeChannel==="science" ? t("Training-only analysis · approved protocol","Yalnızca eğitim analizi · onaylı protokol") : (win.workflow.prep==="CURRENT" ? t("Training-only preview · validation approval pending","Yalnız eğitim önizlemesi · doğrulama onayı bekleniyor") : (backend.analysisPreviewEnabled ? t("Exploratory analysis · full dataset · not independent evaluation","Keşifsel analiz · tüm veri · bağımsız değerlendirme değildir") : t("Publish roles or refresh the current split first","Önce veri rollerini onaylayın veya güncel veri ayrımını yenileyin"))); color: accent; font.bold: true; Layout.fillWidth: true; wrapMode: Text.Wrap }
                             RowLayout { Layout.fillWidth: true
                                 ColumnLayout { Layout.fillWidth: true; Txt { text: t("Variable A","Değişken A"); color: muted } ScienceCombo { id: statA; objectName: "scienceVariableA"; model: cols; Layout.fillWidth: true; Layout.preferredWidth: 150; enabled: !backend.scienceBusy; currentIndex: { var types=p.types||[]; var first=types.indexOf("numeric"); return first>=0?first:0 } } }
                                 ColumnLayout { Layout.fillWidth: true; Txt { text: t("Variable B","Değişken B"); color: muted } ScienceCombo { id: statB; objectName: "scienceVariableB"; model: cols; Layout.fillWidth: true; Layout.preferredWidth: 150; enabled: !backend.scienceBusy; currentIndex: { var types=p.types||[]; var first=types.indexOf("numeric"); var second=types.indexOf("numeric",first+1); return second>=0?second:cols.length>1?1:0 } } }
-                                Action { objectName: "runScience"; text: backend.scienceBusy?t("Working…","Hesaplanıyor…"):t("Calculate","Hesapla"); primary: true; enabled: cols.length>0&&!!backend.approvedProtocolId&&!backend.busy&&!backend.scienceBusy&&!backend.prepBusy; onClicked: sciencePane.calculate() }
+                                Action { objectName: "runScience"; text: backend.scienceBusy?t("Working…","Hesaplanıyor…"):t("Calculate","Hesapla"); primary: true; enabled: sciencePane.canCalculate; onClicked: sciencePane.calculate() }
                             }
                             RowLayout { Layout.fillWidth: true
-                                Action { objectName: "copyScienceReport"; text: t("Copy scientific report","Bilimsel raporu kopyala"); enabled: !!sciencePane.d.column&&win.workflow.science==="CURRENT"&&!backend.scienceBusy&&!backend.busy&&!backend.prepBusy; onClicked: sciencePane.copyReport() }
+                                Action { objectName: "copyScienceReport"; text: t("Copy scientific report","Bilimsel raporu kopyala"); enabled: !!sciencePane.d.column&&win.workflow[sciencePane.activeChannel]==="CURRENT"&&!backend.scienceBusy&&!backend.busy&&!backend.prepBusy; onClicked: sciencePane.copyReport() }
                                 Txt { Layout.fillWidth: true; wrapMode: Text.Wrap; text: sciencePane.feedback; color: accent }
                             }
                             Txt { visible: !!sciencePane.d.column; Layout.fillWidth: true; wrapMode: Text.Wrap; text: t("Results for: ","Hesaplanan: ")+(sciencePane.d.column||"")+" / "+(sciencePane.d.comparison||""); color: muted }
-                            Txt{visible:win.workflow.science==="STALE";Layout.fillWidth:true;wrapMode:Text.Wrap;color:hues[2];text:t("Previous analysis — recalculate for selected variables before export.","Önceki analiz — aktarmadan önce seçili değişkenleri yeniden hesaplayın.")}
+                            Txt{visible:win.workflow[sciencePane.activeChannel]==="STALE";Layout.fillWidth:true;wrapMode:Text.Wrap;color:hues[2];text:t("Previous analysis — recalculate for selected variables before export.","Önceki analiz — aktarmadan önce seçili değişkenleri yeniden hesaplayın.")}
                             Txt { visible: backend.scienceError!==""; text: backend.scienceError; color: hues[2]; Layout.fillWidth: true; wrapMode: Text.Wrap }
                             ProgressBar { visible: backend.scienceBusy; indeterminate: true; Layout.fillWidth: true }
                         }
@@ -1126,7 +1139,7 @@ ApplicationWindow {
                         }
                         Txt { Layout.fillWidth: true; wrapMode: Text.Wrap; text: advancedPane.resultText.length>12000 ? advancedPane.resultText.slice(0,12000)+"…" : advancedPane.resultText; font.pixelSize: 12 }
                     }
-                    Txt { visible: !sciencePane.d.column; Layout.fillWidth: true; wrapMode: Text.Wrap; text: backend.scienceBusy?t("Analyzing the training partition…","Eğitim bölümü analiz ediliyor…"):t("Choose variables and calculate to view results.","Sonuçları görmek için değişken seçip hesaplayın."); color: muted }
+                    Txt { visible: !sciencePane.d.column; Layout.fillWidth: true; wrapMode: Text.Wrap; text: backend.scienceBusy?t("Analyzing current scope…","Güncel kapsam analiz ediliyor…"):t("Choose variables and calculate to view results.","Sonuçları görmek için değişken seçip hesaplayın."); color: muted }
                     ColumnLayout {
                         Layout.fillWidth: true; visible: !!sciencePane.d.column
                         GridLayout {
@@ -1150,12 +1163,12 @@ ApplicationWindow {
                         }
                         GridLayout {
                             Layout.fillWidth: true; columns: sciencePane.availableWidth>=700?2:1; visible: [0,1,2].indexOf(win.scienceTab)>=0
-                            Plot {sourceChannel:"science"; heading: t("Histogram","Histogram"); subtitle: t("Training bin counts","Eğitim verisinden aralık frekansları"); points: sciencePane.charts.hist || []; histEnd: (sciencePane.d.chartMeta||{}).hist_end || 0; histConstant: !!(sciencePane.d.chartMeta||{}).hist_constant; xLabel: sciencePane.d.column||""; yLabel: t("Count","Adet") }
-                            Plot {sourceChannel:"science"; heading: t("Five-number summary","Beş sayı özeti"); subtitle: t("Min / Q1 / median / Q3 / max","Min / Q1 / medyan / Q3 / maks"); kind: "box"; points: sciencePane.charts.box || [] }
-                            Plot {sourceChannel:"science"; visible: win.scienceTab===2; heading: t("Kernel density estimate","Çekirdek yoğunluk tahmini"); subtitle: t("Gaussian kernel · Silverman normal-reference bandwidth","Gauss çekirdeği · Silverman normal referans bant genişliği"); kind: "line"; points: sciencePane.charts.kde || []; xLabel: sciencePane.d.column||""; yLabel: t("Density","Yoğunluk") }
-                            Plot {sourceChannel:"science"; visible: win.scienceTab===2; heading: "ECDF"; subtitle: t("Empirical cumulative probability • max 500 points","Ampirik birikimli olasılık • en çok 500 nokta"); kind: "ecdf"; yLabel: t("Probability","Olasılık"); points: sciencePane.charts.ecdf || []; xLabel: sciencePane.d.column||"" }
-                            Plot {sourceChannel:"science"; visible: win.scienceTab===2; heading: "Normal Q–Q"; subtitle: t("Theoretical vs observed quantiles • max 500 points","Teorik ve gözlenen çeyrekler • en çok 500 nokta"); kind: "qq"; reference: (sciencePane.d.chartMeta||{}).qq_reference||[]; yLabel: sciencePane.d.column||""; points: sciencePane.charts.qq || []; xLabel: t("Normal quantile","Normal kantil") }
-                            Plot {sourceChannel:"science"; visible: win.scienceTab===2 || !sciencePane.s.finite; heading: t("Top 12 observed values","En sık 12 gözlenen değer"); kind: "category"; points: sciencePane.charts.categories||[]; yLabel: t("Count","Adet") }
+                            Plot {sourceChannel:sciencePane.activeChannel; heading: t("Histogram","Histogram"); subtitle: t("Bin counts in current scope","Güncel kapsamdaki aralık frekansları"); points: sciencePane.charts.hist || []; histEnd: (sciencePane.d.chartMeta||{}).hist_end || 0; histConstant: !!(sciencePane.d.chartMeta||{}).hist_constant; xLabel: sciencePane.d.column||""; yLabel: t("Count","Adet") }
+                            Plot {sourceChannel:sciencePane.activeChannel; heading: t("Five-number summary","Beş sayı özeti"); subtitle: t("Min / Q1 / median / Q3 / max","Min / Q1 / medyan / Q3 / maks"); kind: "box"; points: sciencePane.charts.box || [] }
+                            Plot {sourceChannel:sciencePane.activeChannel; visible: win.scienceTab===2; heading: t("Kernel density estimate","Çekirdek yoğunluk tahmini"); subtitle: t("Gaussian kernel · Silverman normal-reference bandwidth","Gauss çekirdeği · Silverman normal referans bant genişliği"); kind: "line"; points: sciencePane.charts.kde || []; xLabel: sciencePane.d.column||""; yLabel: t("Density","Yoğunluk") }
+                            Plot {sourceChannel:sciencePane.activeChannel; visible: win.scienceTab===2; heading: "ECDF"; subtitle: t("Empirical cumulative probability • max 500 points","Ampirik birikimli olasılık • en çok 500 nokta"); kind: "ecdf"; yLabel: t("Probability","Olasılık"); points: sciencePane.charts.ecdf || []; xLabel: sciencePane.d.column||"" }
+                            Plot {sourceChannel:sciencePane.activeChannel; visible: win.scienceTab===2; heading: "Normal Q–Q"; subtitle: t("Theoretical vs observed quantiles • max 500 points","Teorik ve gözlenen çeyrekler • en çok 500 nokta"); kind: "qq"; reference: (sciencePane.d.chartMeta||{}).qq_reference||[]; yLabel: sciencePane.d.column||""; points: sciencePane.charts.qq || []; xLabel: t("Normal quantile","Normal kantil") }
+                            Plot {sourceChannel:sciencePane.activeChannel; visible: win.scienceTab===2 || !sciencePane.s.finite; heading: t("Top 12 observed values","En sık 12 gözlenen değer"); kind: "category"; points: sciencePane.charts.categories||[]; yLabel: t("Count","Adet") }
                         }
                         Card {
                             Layout.fillWidth: true; visible: win.scienceTab===1
@@ -1171,11 +1184,11 @@ ApplicationWindow {
                         }
                         GridLayout {
                             Layout.fillWidth: true; columns: sciencePane.availableWidth>=700?2:1; visible: win.scienceTab===3
-                            Plot {sourceChannel:"science"; heading: t("Scatter plot","Saçılım grafiği"); kind: "scatter"; reference: (sciencePane.d.chartMeta||{}).ols_reference||[]; subtitle: t("Paired finite observations • max 500 points","İkili sonlu gözlemler • en çok 500 nokta"); points: sciencePane.charts.scatter||[]; xLabel: sciencePane.d.column||""; yLabel: sciencePane.d.comparison||"" }
-                            Plot {sourceChannel:"science"; heading: t("Pearson heatmap","Pearson ısı haritası"); kind: "heat"; subtitle: t("Up to 6 numeric variables: ","En çok 6 sayısal değişken: ")+(sciencePane.d.matrixLabels||[]).join(" · "); points: sciencePane.d.matrix||[]; labels: sciencePane.d.matrixLabels||[] }
+                            Plot {sourceChannel:sciencePane.activeChannel; heading: t("Scatter plot","Saçılım grafiği"); kind: "scatter"; reference: (sciencePane.d.chartMeta||{}).ols_reference||[]; subtitle: t("Paired finite observations • max 500 points","İkili sonlu gözlemler • en çok 500 nokta"); points: sciencePane.charts.scatter||[]; xLabel: sciencePane.d.column||""; yLabel: sciencePane.d.comparison||"" }
+                            Plot {sourceChannel:sciencePane.activeChannel; heading: t("Pearson heatmap","Pearson ısı haritası"); kind: "heat"; subtitle: t("Up to 6 numeric variables: ","En çok 6 sayısal değişken: ")+(sciencePane.d.matrixLabels||[]).join(" · "); points: sciencePane.d.matrix||[]; labels: sciencePane.d.matrixLabels||[] }
                         }
-                        Plot {sourceChannel:"science"; visible: win.scienceTab===4; heading: t("IQR outlier screening","IQR aykırı değer taraması"); subtitle: t("Sorted observations • amber = IQR flag • max 500 points","Sıralı gözlemler • turuncu = IQR işareti • en çok 500 nokta"); kind: "outlier"; limits: (sciencePane.d.chartMeta||{}).iqr_limits||[]; yLabel: sciencePane.d.column||""; points: sciencePane.charts.outliers||[]; xLabel: t("Sorted observation index","Sıralı gözlem indeksi") }
-                        Plot {sourceChannel:"science"; visible: win.scienceTab===4; heading: t("Five-number summary","Beş sayı özeti"); subtitle: "Min / Q1 / Med / Q3 / Max"; kind: "box"; points: sciencePane.charts.box||[] }
+                        Plot {sourceChannel:sciencePane.activeChannel; visible: win.scienceTab===4; heading: t("IQR outlier screening","IQR aykırı değer taraması"); subtitle: t("Sorted observations • amber = IQR flag • max 500 points","Sıralı gözlemler • turuncu = IQR işareti • en çok 500 nokta"); kind: "outlier"; limits: (sciencePane.d.chartMeta||{}).iqr_limits||[]; yLabel: sciencePane.d.column||""; points: sciencePane.charts.outliers||[]; xLabel: t("Sorted observation index","Sıralı gözlem indeksi") }
+                        Plot {sourceChannel:sciencePane.activeChannel; visible: win.scienceTab===4; heading: t("Five-number summary","Beş sayı özeti"); subtitle: "Min / Q1 / Med / Q3 / Max"; kind: "box"; points: sciencePane.charts.box||[] }
                         ColumnLayout {
                             Layout.fillWidth: true; visible: win.scienceTab===5 || win.scienceTab===6
 
@@ -1203,17 +1216,17 @@ ApplicationWindow {
                                     }
                                 }
                             }
-                            Plot {sourceChannel:"science"; heading: t("Quality indicators","Kalite göstergeleri"); subtitle: t("Counts (different units: cells / rows / selected column flags)","Adet (farklı birimler: hücre / satır / seçili sütun işareti)"); kind: "category"; points: [[t("Missing","Eksik"),sciencePane.d.missing||0],[t("Duplicates","Tekrar"),sciencePane.d.duplicates||0],[t("Invalid A","Geçersiz A"),sciencePane.s.invalid||0],[t("IQR","IQR"),sciencePane.s.iqr_outliers||0]] }
+                            Plot {sourceChannel:sciencePane.activeChannel; heading: t("Quality indicators","Kalite göstergeleri"); subtitle: t("Counts (different units: cells / rows / selected column flags)","Adet (farklı birimler: hücre / satır / seçili sütun işareti)"); kind: "category"; points: [[t("Missing","Eksik"),sciencePane.d.missing||0],[t("Duplicates","Tekrar"),sciencePane.d.duplicates||0],[t("Invalid A","Geçersiz A"),sciencePane.s.invalid||0],[t("IQR","IQR"),sciencePane.s.iqr_outliers||0]] }
                         }
                         ColumnLayout {
                             Layout.fillWidth: true; visible: win.scienceTab===7
-                            Plot {sourceChannel:"science"; heading: t("Report summary","Rapor özeti"); subtitle: t("Full-data counts","Tam veri sayımları"); kind: "category"; points: [[t("Finite A","Sonlu A"),sciencePane.s.finite||0],[t("Missing A","Eksik A"),sciencePane.s.missing||0],[t("Invalid A","Geçersiz A"),sciencePane.s.invalid||0]] }
+                            Plot {sourceChannel:sciencePane.activeChannel; heading: t("Report summary","Rapor özeti"); subtitle: t("Counts in current scope","Güncel kapsam sayımları"); kind: "category"; points: [[t("Finite A","Sonlu A"),sciencePane.s.finite||0],[t("Missing A","Eksik A"),sciencePane.s.missing||0],[t("Invalid A","Geçersiz A"),sciencePane.s.invalid||0]] }
                             Card { Layout.fillWidth: true; implicitHeight: reportBody.implicitHeight+24
                                 ColumnLayout { id: reportBody; anchors.fill: parent; anchors.margins: 12
-                                    Action { text: t("Copy full report","Tam raporu kopyala"); primary: true;enabled:win.workflow.science==="CURRENT"&&!backend.scienceBusy&&!backend.busy&&!backend.prepBusy; onClicked: sciencePane.copyReport() }
+                                    Action { text: t("Copy full report","Tam raporu kopyala"); primary: true;enabled:win.workflow[sciencePane.activeChannel]==="CURRENT"&&!backend.scienceBusy&&!backend.busy&&!backend.prepBusy; onClicked: sciencePane.copyReport() }
                                     Txt { text: sciencePane.feedback; color: accent; Layout.fillWidth: true; wrapMode: Text.Wrap }
                                     TextEdit { objectName: "scienceReportText"; Layout.fillWidth: true; readOnly: true; selectByMouse: true; wrapMode: TextEdit.Wrap; color: win.ink; font.pixelSize: 13
-                                        text: { var revision=backend.science; return backend.reportText(win.turkish) }
+                                        text: { var revision=sciencePane.d; return sciencePane.activeChannel==="science"?backend.reportText(win.turkish):backend.previewAnalysisReport(win.turkish) }
                                     }
                                 }
                             }
@@ -1553,6 +1566,14 @@ ApplicationWindow {
                         Repeater{model:[t("1 · Split","1 · Veri ayrımı"),t("2 · Pipeline","2 · İşlem akışı"),t("3 · Preview","3 · Önizleme"),t("4 · Audit","4 · Denetim"),t("5 · Validation lab","5 · Doğrulama lab.")]
                             delegate:Action{required property int index;required property string modelData;objectName:"prepTab"+index;Layout.fillWidth:true;text:modelData;primary:prepPane.tab===index;onClicked:prepPane.tab=index}
                         }
+                    }
+                    Action {
+                        objectName:"openTrainingOnlyAnalysis"
+                        visible:!win.rolesPage && (prepPane.tab===2 || prepPane.tab===3)
+                        enabled:win.workflow.prep==="CURRENT" && !prepPane.dirty && !backend.prepBusy && !backend.scienceBusy && !backend.busy
+                        Layout.fillWidth:true
+                        text:t("View training-only statistics","Yalnız eğitim istatistiklerini görüntüle")
+                        onClicked:win.openScience(0)
                     }
                     ColumnLayout{
                         Layout.fillWidth:true;visible:!win.rolesPage&&(prepPane.tab===0)

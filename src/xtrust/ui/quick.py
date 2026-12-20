@@ -31,7 +31,7 @@ from xtrust.application.comparison import compare, METRICS
 from xtrust.application.comparison_export import export_comparison
 from xtrust.application.multioutput import run_csv_multi_holdout, export_holdout_report
 from xtrust.application.scientific import report
-from xtrust.application.analysis_scope import training_snapshot
+from xtrust.application.analysis_scope import training_snapshot, exploratory_snapshot, split_training_snapshot
 from xtrust.application.advanced_analysis import advanced_json
 
 
@@ -163,6 +163,8 @@ class Bridge(QObject):
         self.prep_result = None
         self.prep_error = ""
         self.science_data = {}
+        self.analysis_preview_data = {}
+        self._split_attempted = False
         self.science_error = ""
         self.data = {}
         self.explorer = None
@@ -472,6 +474,8 @@ class Bridge(QObject):
         self.prep_error = ""
         self.prepChanged.emit()
         self.science_data = {}
+        self.analysis_preview_data = {}
+        self._split_attempted = False
         self.science_error = ""
         self.scienceChanged.emit()
         self.explorer = None
@@ -600,6 +604,7 @@ class Bridge(QObject):
         self.model_error = ""
         self.modelChanged.emit()
         self.pipeline_registry.invalidate()
+        self._split_attempted = True
         self.prep_result = None
         self.validation_plan = None
         self.lab_message = {}
@@ -1465,6 +1470,91 @@ class Bridge(QObject):
         try:export_experiment(self.model_result,Path(path))
         except (ValueError,OSError) as exc:return str(exc)
         return "Deney ZIP kaydedildi." if turkish else "Experiment ZIP saved."
+
+    @Property('QVariantMap', notify=workflowChanged)
+    def analysisPreview(self):
+        return self.analysis_preview_data if self.workflow.current("analysis_preview") else {}
+
+    @Property(bool, notify=workflowChanged)
+    def analysisPreviewEnabled(self):
+        roles = self.role_registry.current
+        if self.explorer is None or roles is None or roles.dataset_id != self.data.get("sha256") or roles.identity != self.workflow.role_identity:
+            return False
+        if self._split_attempted:
+            return self.prep_result is not None and self.workflow.current("prep")
+        return True
+
+    @Slot(int, int)
+    def analyzePreview(self, a, b):
+        """Separate exploratory or split-training dashboard; never a CV approval."""
+        if self._any_busy() or not self.analysisPreviewEnabled:
+            return
+        self.analysis_preview_data = {}
+        self.science_error = ""
+        try:
+            if self._split_attempted:
+                roles = self.role_registry.require_model(self.data["sha256"], self.prep_result.manifest, self.prep_result.manifest.get("role_identity"))
+                explorer, profile = split_training_snapshot(self.explorer.records, self.prep_result)
+                upstream = self.provenance["prep"]["run_id"]
+            else:
+                roles = self.role_registry.current
+                explorer, profile = exploratory_snapshot(self.explorer.records, self.data["columns"], self.data["sha256"])
+                upstream = None
+            config = dict(variable_a=a, variable_b=b, role_identity=roles.identity, scope=profile["scope"],
+                          split_id=profile["split_id"], validation_id=None)
+            run = {**make_provenance("analysis_preview", self.data["sha256"],config,upstream), "runtime":runtime_identity()}
+            self.workflow.start("analysis_preview")
+            self.provenance["analysis_preview"] = run
+            self.science_worker = ScienceThread(explorer, profile, a, b, self)
+            self.science_worker.ready.connect(self.previewAnalysisReady)
+            self.science_worker.failed.connect(self.previewAnalysisFailed)
+            self.science_worker.finished.connect(self.previewAnalysisFinished)
+            self.workflowChanged.emit(); self.scienceChanged.emit()
+            self.science_worker.start()
+        except (ValueError, TypeError, KeyError, RuntimeError) as exc:
+            self.previewAnalysisFailed(str(exc))
+
+    @Slot(object)
+    def previewAnalysisReady(self, data):
+        try:
+            run = self.provenance["analysis_preview"]
+            cfg = run["configuration"]
+            if any(data.get(key) != cfg[key] for key in ("scope","split_id","validation_id")):
+                raise ValueError("Preview analysis scope mismatch")
+            self.provenance["analysis_preview"] = attach_artifact(run,data,"analysis_preview_dashboard")
+            self.analysis_preview_data = {**data,"provenance":self.provenance["analysis_preview"]}
+            self._workflow_complete("analysis_preview")
+            self.scienceChanged.emit()
+        except (ValueError, TypeError, KeyError, RuntimeError) as exc:
+            self.previewAnalysisFailed(str(exc))
+
+    @Slot(str)
+    def previewAnalysisFailed(self, error):
+        self._workflow_fail("analysis_preview")
+        self.science_error = error
+        self.scienceChanged.emit()
+
+    @Slot()
+    def previewAnalysisFinished(self):
+        if self.workflow.status("analysis_preview") == "RUNNING":
+            self._workflow_fail("analysis_preview")
+        self.science_worker.deleteLater()
+        self.science_worker = None
+        self.scienceChanged.emit()
+
+    @Slot(bool, result=str)
+    def previewAnalysisReport(self, turkish):
+        return report_text(self.analysis_preview_data,turkish) if self.workflow.current("analysis_preview") and self.analysis_preview_data else ""
+
+    @Slot(bool, result=bool)
+    def copyPreviewAnalysisReport(self, turkish):
+        if self._any_busy():
+            return False
+        text = self.previewAnalysisReport(turkish)
+        if not text:
+            return False
+        QApplication.clipboard().setText(text)
+        return QApplication.clipboard().text() == text
 
     @Property('QVariantMap', notify=workflowChanged)
     def science(self):
