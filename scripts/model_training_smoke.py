@@ -66,6 +66,10 @@ def check():
             assert bridge.modelSummary["metrics"]["R²"]>.8
             assert len(bridge.modelSummary["folds"])==4
             assert len(bridge.modelHistory)==1
+            candidates=bridge.modelCandidates
+            assert len(candidates)==1 and candidates[0]["status"]=="CURRENT",candidates
+            assert candidates[0]["candidate_id"] in bridge.modelSummary["provenance"]["candidate_ids"]
+            assert candidates[0]["experiment_id"]==bridge.modelSummary["id"]
             obj("modelPane").setProperty("tab",3)
             state["phase"]=3
         elif n==3:
@@ -77,6 +81,16 @@ def check():
             assert bridge.workflowStatus["model"] == "CURRENT"
             obj("modelSeed").setProperty("text","43")
             assert bridge.workflowStatus["model"] == "STALE"
+            assert bridge.modelCandidates[0]["status"]=="STALE"
+            assert not bridge.modelCandidates[0]["validation_evidence_current"]
+            obj("modelPane").setProperty("tab",6)
+            assert obj("candidateRegistryPanel").property("visible")
+            path=Path(td.name)/"candidate_registry.json"
+            with patch.object(QFileDialog,"getSaveFileName",return_value=(str(path),"JSON")):click("exportCandidateRegistry")
+            assert json.loads(path.read_text(encoding="utf-8"))["candidates"][0]["status"]=="STALE"
+            obj("candidateStatusFilter").setProperty("currentIndex",2)
+            assert obj("candidateStatusFilter").property("currentIndex")==2
+            obj("modelPane").setProperty("tab",7)
             assert not obj("exportExperiment").property("enabled")
             with patch.object(QFileDialog,"getSaveFileName",side_effect=AssertionError("stale export opened dialog")):
                 assert not bridge.exportModel(False)
@@ -84,6 +98,7 @@ def check():
             bridge.load(QUrl.fromLocalFile(str(base/"MODEL_CLASSIFICATION_DEMO.csv")));state["phase"]=4
         elif n==4:
             assert not bridge.modelSummary and not bridge.modelHistory
+            assert len(bridge.modelCandidates)==1 and bridge.modelCandidates[0]["validity_state"]=="STALE"
             prep(True);state["phase"]=5
         elif n==5:
             assert bridge.prepSummary,bridge.prepError

@@ -104,6 +104,10 @@ def run(arena=False):
     assert result["manifest"]["timestamp"]=="Timestamp"
     assert result["provenance"]["source_sha256"]==bridge.profile["sha256"]
     assert result["folds"]
+    current=[a for a in bridge.modelCandidates if a["status"]=="CURRENT"]
+    assert len(current)==(4 if arena else 1),bridge.modelCandidates
+    assert all(a["evaluation_scope"]=="independent_test" and not a["validation_evidence_current"] for a in current)
+    assert {a["candidate_id"] for a in current}==set(result["provenance"]["candidate_ids"])
     if arena:
         assert len(bridge.cnnRanking)==4
     else:

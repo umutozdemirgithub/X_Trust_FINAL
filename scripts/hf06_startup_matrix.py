@@ -8,7 +8,7 @@ import sys
 import tempfile
 
 SCALES=(1.0,1.25,1.5,1.75,2.0)
-RELEASE="HF06-G13-CANDIDATE"
+RELEASE="HF06-H-CANDIDATE"
 
 def validate(report, scale):
     required={"preprocessingPane","modelPane","cnnTrainingPane","scientificAuditPanel"}
@@ -42,7 +42,7 @@ def main():
             if not validate(report,scale):
                 raise ValueError(f"Startup report mismatch at {scale}: {report}")
             print(json.dumps({"simulated_scale":scale,**report}),flush=True)
-    print("HF06-G13 STARTUP MATRIX 5/5 PASS")
+    print("HF06-H STARTUP MATRIX 5/5 PASS")
 
 if __name__=="__main__":
     main()

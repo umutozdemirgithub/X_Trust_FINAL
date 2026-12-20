@@ -21,9 +21,10 @@ from xtrust.application.data_roles import DataRoleRegistry
 from xtrust.application.provenance import make_provenance, chart_provenance
 from xtrust.application.scientific_audit import audit_receipt, export_receipt, attach_artifact, runtime_identity
 from xtrust.application.unified_catalog import unified_specs
+from xtrust.application.candidate_registry import CandidateRegistry, CHANNELS as CANDIDATE_CHANNELS
 from xtrust.application.comparison import compare, METRICS
 from xtrust.application.comparison_export import export_comparison
-from xtrust.application.multioutput import run_numeric_holdout, export_holdout_report
+from xtrust.application.multioutput import run_csv_multi_holdout, export_holdout_report
 from xtrust.application.scientific import report
 from xtrust.application.analysis_scope import training_snapshot
 from xtrust.application.advanced_analysis import advanced_json
@@ -96,7 +97,7 @@ from xtrust.application.sequence_training import run_csv_sequence, normalize_ui_
 from xtrust.application.sequence_training import sequence_specs
 
 
-RELEASE_CANDIDATE = "HF06-G13-CANDIDATE"
+RELEASE_CANDIDATE = "HF06-H-CANDIDATE"
 
 
 class Bridge(QObject):
@@ -111,12 +112,14 @@ class Bridge(QObject):
     def __init__(self):
         super().__init__()
         self.workflow = Workflow()
+        self.candidate_registry = CandidateRegistry()
         self.role_registry = DataRoleRegistry(self.workflow)
         self.protocol_registry = ProtocolRegistry(self.workflow)
         self.pipeline_registry = PipelineRegistry()
         self.provenance = {}
         self.model_revisions = {}
         self.lab_channel = None
+        self.comparison_cancel_requested = False
         self.cnn_worker = None
         self.cnn_result = {}
         self.cnn_error = ""
@@ -179,14 +182,47 @@ class Bridge(QObject):
     def workflowRunIds(self):
         return {channel: record["run_id"] for channel, record in self.provenance.items()}
 
-    def _record_run(self, channel, configuration):
-        upstream = self.provenance.get("prep", {}).get("run_id") if channel in ("model", "comparison", "validation", "science") else None
-        self.provenance[channel] = {**make_provenance(channel, self.data["sha256"], configuration, upstream), "runtime": runtime_identity()}
+    @Property("QVariantList", notify=workflowChanged)
+    def modelCandidates(self):
+        return self.candidate_registry.snapshot(self.workflow)
+
+    @Slot(bool, result=str)
+    def exportCandidates(self, turkish):
+        if self._any_busy() or not self.modelCandidates:
+            return ""
+        path, _ = QFileDialog.getSaveFileName(None, "Aday kaydını kaydet" if turkish else "Save candidate registry",
+                                              "XTRUST_CANDIDATES.json", "JSON (*.json)")
+        if not path:
+            return ""
+        try:
+            self.candidate_registry.export(self.workflow, path)
+        except (ValueError, TypeError, OSError) as exc:
+            return str(exc)
+        return "Aday kaydı kaydedildi" if turkish else "Candidate registry saved"
 
     def _workflow_start(self, channel, configuration):
-        self._record_run(channel, configuration)
-        self.workflow.start(channel)
+        upstream = self.provenance.get("prep", {}).get("run_id") if channel in ("model", "comparison", "validation", "science") else None
+        run = {**make_provenance(channel, self.data["sha256"], configuration, upstream), "runtime": runtime_identity()}
+        if channel in CANDIDATE_CHANNELS:
+            run["candidate_ids"] = self.candidate_registry.register_draft(run, self.workflow)
+            self.provenance[channel] = run
+            try:
+                self.candidate_registry.ready(run, self.workflow)
+                self.candidate_registry.queue(run, self.workflow)
+                self.workflow.start(channel)
+                self.candidate_registry.start(run, self.workflow)
+            except (ValueError, RuntimeError):
+                self.candidate_registry.fail(run["run_id"])
+                self.workflow.fail(channel)
+                raise
+        else:
+            self.workflow.start(channel)
+        self.provenance[channel] = run
         self.workflowChanged.emit()
+
+    def _candidate_complete(self, channel, artifact):
+        if channel in CANDIDATE_CHANNELS:
+            self.candidate_registry.finish(self.provenance[channel], artifact)
 
     def _workflow_complete(self, channel):
         revision = self.workflow.complete(channel)
@@ -194,6 +230,8 @@ class Bridge(QObject):
         return revision
 
     def _workflow_fail(self, channel, cancelled=False):
+        if channel in CANDIDATE_CHANNELS and channel in self.provenance:
+            self.candidate_registry.fail(self.provenance[channel]["run_id"], cancelled)
         self.workflow.fail(channel, cancelled)
         self.workflowChanged.emit()
 
@@ -271,7 +309,7 @@ class Bridge(QObject):
         self.cnn_worker = LabThread(run_csv_sequence, (self.explorer.records, self.data["columns"], task, target, list(features), time, group, dict(values), seed, arena, train_pct, val_pct), self)
         try:
             self._workflow_start("cnn", dict(role_identity=roles.identity,task=task,target=target,features=list(features),timestamp=time,group=group,parameters=dict(values),seed=seed,arena=arena,train_pct=train_pct,validation_pct=val_pct))
-        except (ValueError, TypeError, KeyError) as exc:
+        except (ValueError, TypeError, KeyError, RuntimeError) as exc:
             self.cnn_worker.deleteLater(); self.cnn_worker=None
             self._cnn_failed(str(exc))
             return
@@ -289,6 +327,7 @@ class Bridge(QObject):
             return
         try:
             self.provenance["cnn"] = attach_artifact(self.provenance["cnn"], self.cnn_result, "sequence_report")
+            self._candidate_complete("cnn", self.cnn_result)
         except (ValueError, TypeError, KeyError) as exc:
             self.cnn_result = {}; self._cnn_failed(str(exc)); return
         self.cnn_result["provenance"] = self.provenance["cnn"]
@@ -710,20 +749,20 @@ class Bridge(QObject):
         self.lab_message={}
         self.workflow.clear("comparison")
         self.workflow.clear("multi")
-        self.lab_channel = {compare:"comparison", run_numeric_holdout:"multi", plan_validation:"validation"}.get(task)
+        self.lab_channel = {compare:"comparison", run_csv_multi_holdout:"multi", plan_validation:"validation"}.get(task)
         self.lab_worker=LabThread(task,args,self)
         if self.lab_channel:
             try:
-                self._record_run(self.lab_channel, configuration)
-                self.workflow.start(self.lab_channel)
-            except (ValueError, TypeError, KeyError) as exc:
-                self.workflow.fail(self.lab_channel)
+                self._workflow_start(self.lab_channel, configuration)
+            except (ValueError, TypeError, KeyError, RuntimeError) as exc:
+                self._workflow_fail(self.lab_channel)
                 self.lab_worker.deleteLater(); self.lab_worker=None; self.lab_channel=None
                 self.lab_message={"error":str(exc)}
                 self.workflowChanged.emit(); self.prepChanged.emit()
                 return
         self.workflowChanged.emit()
         self.comparison_progress = {}
+        self.comparison_cancel_requested = False
         self.lab_worker.progress.connect(self._comparison_progress)
         self.lab_worker.ready.connect(self._lab_ready)
         self.lab_worker.failed.connect(self._lab_failed)
@@ -732,12 +771,13 @@ class Bridge(QObject):
 
     @Slot(object)
     def _lab_ready(self,result):
-        if self.lab_channel == "comparison" and self.lab_worker.isInterruptionRequested():
+        if self.lab_channel == "comparison" and self.comparison_cancel_requested:
             self._lab_failed("Comparison cancelled; no partial ranking published")
             return
         if self.lab_channel and result:
             try:
                 self.provenance[self.lab_channel] = attach_artifact(self.provenance[self.lab_channel], result, self.lab_channel+"_report")
+                self._candidate_complete(self.lab_channel, result)
             except (ValueError, TypeError, KeyError) as exc:
                 self._lab_failed(str(exc)); return
         if self.lab_channel in ("comparison", "multi") and result:
@@ -747,18 +787,21 @@ class Bridge(QObject):
             self.lab_message={**result,"folds":[{k:v for k,v in f.items() if k not in ("train_ids","validation_ids")} for f in result["folds"]]}
         else:self.lab_message=result or {"kind":"saved"}
         if self.lab_channel:
+            if not result and self.lab_channel in CANDIDATE_CHANNELS:
+                self._lab_failed("Candidate execution returned no result")
+                return
             self._workflow_complete(self.lab_channel)
         self.prepChanged.emit()
 
     @Slot(str)
     def _lab_failed(self,error):
         if self.lab_channel:
-            self._workflow_fail(self.lab_channel, self.lab_channel == "comparison" and self.lab_worker.isInterruptionRequested())
+            self._workflow_fail(self.lab_channel, self.lab_channel == "comparison" and self.comparison_cancel_requested)
         self.lab_message={"error":error};self.prepChanged.emit()
 
     @Slot()
     def _lab_finished(self):
-        if self.lab_channel and self.workflow.status(self.lab_channel) == "RUNNING": self._workflow_fail(self.lab_channel)
+        if self.lab_channel and self.workflow.status(self.lab_channel) == "RUNNING": self._workflow_fail(self.lab_channel, self.lab_channel == "comparison" and self.comparison_cancel_requested)
         self.lab_worker.deleteLater();self.lab_worker=None;self.lab_channel=None;self.prepChanged.emit()
 
     @Slot(bool)
@@ -863,7 +906,7 @@ class Bridge(QObject):
             self.lab_message = {"error": str(exc)}
             self.workflowChanged.emit(); self.prepChanged.emit()
             return
-        self._lab_start(run_numeric_holdout, (self.explorer.records, list(features), list(targets), task, 42, name, list(protected)),dict(features=list(features),targets=list(targets),task=task,seed=42,model=name,protected=list(protected),role_identity=roles.identity))
+        self._lab_start(run_csv_multi_holdout, (self.explorer.records, self.data["columns"], list(features), list(targets), task, 42, name, list(protected)),dict(features=list(features),targets=list(targets),task=task,seed=42,model=name,protected=list(protected),role_identity=roles.identity))
 
     @Slot(bool, result=str)
     def exportMultiTarget(self, turkish):
@@ -906,7 +949,8 @@ class Bridge(QObject):
 
     @Slot()
     def cancelComparison(self):
-        if self.comparisonBusy:
+        if self.comparisonBusy and self.workflow.status("comparison")=="RUNNING":
+            self.comparison_cancel_requested = True
             self.lab_worker.requestInterruption()
 
     @Slot(str,result="QVariantList")
@@ -980,7 +1024,7 @@ class Bridge(QObject):
         self.model_worker=LabThread(run_selected_experiment,(self.explorer.records,self.prep_result,roles,self.pipeline_registry,protocol,task,name,mode,k,seed,gap,param,feature_draft,feature_approval),self)
         try:
             self._workflow_start("model",dict(task=task,model=name,mode=mode,k=k,seed=seed,gap=gap,parameters=param,role_identity=roles.identity,validation_id=protocol.validation_id,split_id=protocol.split_id,pipeline_id=approval.identity,feature_draft=feature_draft,feature_approval_id=None if feature_approval is None else feature_approval.identity,test_confirmed=bool(test_confirmed)))
-        except (ValueError, TypeError, KeyError) as exc:
+        except (ValueError, TypeError, KeyError, RuntimeError) as exc:
             self.model_worker.deleteLater(); self.model_worker=None
             self._model_failed(str(exc))
             return
@@ -993,6 +1037,7 @@ class Bridge(QObject):
     def _model_ready(self,result):
         try:
             self.provenance["model"] = attach_artifact(self.provenance["model"], result, "model_report")
+            self._candidate_complete("model", result)
         except (ValueError, TypeError, KeyError) as exc:
             self._model_failed(str(exc)); return
         result={**result,"provenance":self.provenance["model"]}

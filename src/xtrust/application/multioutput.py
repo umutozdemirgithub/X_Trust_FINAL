@@ -45,3 +45,26 @@ def export_holdout_report(result, path):
     text = json.dumps(payload, ensure_ascii=False, allow_nan=False, indent=2)+'\n'
     with Path(path).open('x', encoding='utf-8') as stream:
         stream.write(text)
+
+
+def run_csv_multi_holdout(records, columns, features, targets, task, seed=42, name=None, protected_columns=()):
+    """Translate the Data Hub's positional CSV row contract to named predictors.
+
+    Preserve the exact selected role order; never silently include protected
+    columns as features. The existing holdout engine remains authoritative.
+    """
+    columns=list(columns)
+    if len(columns)!=len(set(columns)):
+        raise ValueError("Ambiguous CSV schema")
+    selected=list(features)+list(targets)
+    if len(selected)!=len(set(selected)) or not set(selected)<=set(columns):
+        raise ValueError("Invalid multi-target CSV roles")
+    if set(selected)&set(protected_columns):
+        raise ValueError("Identifier, group and timestamp columns cannot be predictors or targets")
+    indices=[columns.index(n) for n in selected]
+    rows=[]
+    for row in records:
+        if len(row)!=len(columns):
+            raise ValueError("CSV row/schema mismatch")
+        rows.append({n:row[i] for n,i in zip(selected,indices)})
+    return run_numeric_holdout(rows,features,targets,task,seed,name,protected_columns)

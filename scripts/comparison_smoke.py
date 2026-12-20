@@ -83,6 +83,10 @@ def check():
             r=bridge.labSummary;assert r.get("kind")=="comparison",r.get("error")
             assert r["metrics"]==["MAE","RMSE","R²"]
             assert len(r["rows"])==2
+            registered=bridge.modelCandidates
+            assert len(registered)==2 and all(a["status"]=="CURRENT" and a["validation_evidence_current"] for a in registered)
+            assert {a["candidate_id"] for a in registered}==set(r["provenance"]["candidate_ids"])
+            assert {a["experiment_id"] for a in registered}=={e["id"] for e in r["experiments"]}
             assert r["experiments"][1]["configured_parameters"]["alpha"]==2.5
             assert all(not e["outer_test_used"] for e in r["experiments"])
             click("openComparison");state["phase"]=5
@@ -109,6 +113,10 @@ def check():
         else:
             assert bridge.labSummary.get("kind")!="comparison", "Cancelled result published"
             assert "cancelled" in bridge.labSummary.get("error", "").lower(),bridge.labSummary
+            assert len(bridge.modelCandidates)==4
+            assert [a["status"] for a in bridge.modelCandidates].count("CANCELLED")==2
+            assert [a["status"] for a in bridge.modelCandidates].count("STALE")==2
+            assert len({a["candidate_id"] for a in bridge.modelCandidates})==2
             print("HF01 COMPARISON QML SMOKE PASS");app.exit(0)
     except Exception:
         import traceback;traceback.print_exc();app.exit(1)

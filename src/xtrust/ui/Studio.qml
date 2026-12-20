@@ -2556,6 +2556,31 @@ ApplicationWindow {
                         }
                     }
                     ColumnLayout{visible:modelPane.tab===6;Layout.fillWidth:true
+                        Card{objectName:"candidateRegistryPanel";Layout.fillWidth:true;implicitHeight:candidateLayout.implicitHeight+24
+                            ColumnLayout{id:candidateLayout;anchors.fill:parent;anchors.margins:12;spacing:8
+                                Txt{text:t("Unified model candidate registry","Birleşik model aday kaydı");font.bold:true;font.pixelSize:17;Layout.fillWidth:true;wrapMode:Text.Wrap}
+                                Txt{Layout.fillWidth:true;wrapMode:Text.Wrap;color:muted;text:t("Session attempts: ","Oturum denemeleri: ")+backend.modelCandidates.length+" · "+t("Current validation evidence: ","Güncel doğrulama kanıtı: ")+backend.modelCandidates.filter(function(r){return r.validation_evidence_current}).length}
+                                Txt{Layout.fillWidth:true;wrapMode:Text.Wrap;color:muted;text:t("No automatic ranking across incompatible protocols. Export includes all attempts in the application session, including stale datasets.","Uyumsuz protokoller arasında otomatik sıralama yapılmaz. Dışa aktarım eski veri kümeleri dahil uygulama oturumundaki tüm denemeleri içerir.")}
+                                RowLayout{Layout.fillWidth:true
+                                    ScienceCombo{objectName:"candidateStatusFilter";id:candidateFilter;Layout.fillWidth:true;model:[t("All statuses","Tüm durumlar"),t("Current","Güncel"),t("Stale","Eski"),t("Running","Çalışıyor"),t("Failed","Başarısız"),t("Cancelled","İptal"),t("Draft","Taslak"),t("Ready","Hazır"),t("Queued","Sırada")]}
+                                    Action{objectName:"exportCandidateRegistry";text:t("Export JSON","JSON aktar");enabled:backend.modelCandidates.length>0&&!backend.prepBusy&&!backend.busy&&!backend.cnnBusy&&!backend.scienceBusy;onClicked:modelPane.notice=backend.exportCandidates(turkish)}
+                                }
+                                readonly property var statusKeys:["","CURRENT","STALE","RUNNING","FAILED","CANCELLED","DRAFT","READY","QUEUED"]
+                                readonly property var candidateRows:backend.modelCandidates.filter(function(r){return candidateFilter.currentIndex<=0||r.status===candidateLayout.statusKeys[candidateFilter.currentIndex]})
+                                Txt{visible:candidateLayout.candidateRows.length===0;Layout.fillWidth:true;wrapMode:Text.Wrap;color:muted;text:t("No matching attempts. Run an approved experiment to register a candidate.","Eşleşen deneme yok. Bir aday kaydetmek için onaylı bir deney çalıştırın.")}
+                                Txt{visible:candidateLayout.candidateRows.length>30;color:muted;Layout.fillWidth:true;wrapMode:Text.Wrap;text:t("Showing newest 30; export contains the full ledger.","Son 30 gösteriliyor; dışa aktarım tüm kayıtları içerir.")}
+                                Repeater{model:candidateLayout.candidateRows.slice(0,30)
+                                    Rectangle{required property var modelData;Layout.fillWidth:true;implicitHeight:candidateRow.implicitHeight+16;radius:8;color:dark?"#10182e":"#f5f7ff";border.color:edge
+                                        ColumnLayout{id:candidateRow;anchors.fill:parent;anchors.margins:8;spacing:4
+                                            Txt{Layout.fillWidth:true;wrapMode:Text.Wrap;font.bold:true;text:modelData.model+" · "+modelData.task+" · "+modelData.protocol}
+                                            Txt{Layout.fillWidth:true;wrapMode:Text.Wrap;color:modelData.status==="CURRENT"?accent:modelData.status==="STALE"||modelData.status==="FAILED"?hues[2]:muted;text:({CURRENT:t("Current","Güncel"),STALE:t("Stale","Eski"),RUNNING:t("Running","Çalışıyor"),FAILED:t("Failed","Başarısız"),CANCELLED:t("Cancelled","İptal"),DRAFT:t("Draft","Taslak"),READY:t("Ready","Hazır"),QUEUED:t("Queued","Sırada")})[modelData.status]+" · "+({validation:t("Validation","Doğrulama"),independent_test:t("Independent test","Bağımsız test"),exploratory:t("Exploratory","Keşif"),nested_outer_evaluation:t("Nested outer evaluation","İç içe dış değerlendirme")})[modelData.evaluation_scope]}
+                                            Txt{Layout.fillWidth:true;wrapMode:Text.Wrap;color:muted;text:t("Origin: ","Kaynak: ")+({MANUAL:t("Manual","Manuel"),HPO:"HPO",AUTOML:"AutoML"})[modelData.origin]+" · "+t("Execution: ","Yürütme: ")+modelData.execution_state+" · "+t("Arena role: ","Arena rolü: ")+modelData.arena_role}
+                                            Txt{Layout.fillWidth:true;wrapMode:Text.Wrap;color:muted;text:t("Data: ","Veri: ")+modelData.source_sha256.slice(0,12)+" · "+t("Candidate: ","Aday: ")+modelData.candidate_id.slice(0,16)+" · "+t("Run: ","Deneme: ")+modelData.run_id.slice(0,12)}
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         Txt{text:t("Experiment history · current dataset / last 10","Deney geçmişi · mevcut veri / son 10");font.bold:true;font.pixelSize:17}
                         Repeater{model:backend.modelHistory
                             Card{required property var modelData;required property int index;Layout.fillWidth:true;implicitHeight:historyRow.implicitHeight+22

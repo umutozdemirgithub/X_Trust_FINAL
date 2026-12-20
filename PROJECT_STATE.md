@@ -33,3 +33,8 @@ Training-only scientific advice, current run ledger, explicit artifact and runti
 Verified G12 HEAD bd2d9231b42c9c42164839fb25aaafa2f396e62a, TREE d8377498e690a1a295edafe69b801d6c7a83e81b; ZIP SHA-256 82175a4ebba9d495f6b5b2df6be0683efdf8f9c8cb45f1a8677c1afea8a6a984, 608/608 manifest and 609/609 Git blobs.
 G13 consolidated: 963 PASS, 1 SKIP (Windows kernel), 4 WARNING, exit 0; 24/24 unified source gates, 18/18 QML scenarios, 5/5 simulated Qt startup scales. Fixed stale packaged release identity and repaired obsolete smoke configurations without loosening scientific gates. See HF06_G13_DEVELOPMENT_REPORT.md, HF06_G13_PHYSICAL_CHECKLIST.md and evidence/HF06_G13_*.
 HF06-G source development complete; combined physical Windows/EXE acceptance NOT_RUN; remaining HF06 H–U development as originally specified. Do not mark product accepted.
+
+## Current development checkpoint: HF06-H-CANDIDATE (2026-12-20)
+Verified G13 source parent 33f55c61b687996d15633918588ff193e537829a / TREE 5638b28ee8aeb275b1f17c896a0d52634fb601ba; ZIP d955e17887328ecfaa2a2b75858748070ad973564e42cdd661986cb12bb958b3.
+Unified candidate metadata and lifecycle integrated with existing model, comparison, CNN/Sequence Arena and multi-target workers, separate validity and Arena roles. HPO/AutoML producer contracts only, no search implementation. See HF06_H_DEVELOPMENT_REPORT.md. Windows acceptance remains pending. Next HF06-I Model Selection.
+HF06-H definitive gate: 986 PASS, 1 SKIP, 4 WARNING, exit 0; 25/25 unified gates, 19/19 Qt/QML and 5/5 simulated scales. Physical Windows/EXE NOT_RUN. Evidence and tested manifest embedded.
