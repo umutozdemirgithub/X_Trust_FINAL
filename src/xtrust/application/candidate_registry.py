@@ -17,7 +17,7 @@ from xtrust.science.model_catalog import configuration
 from xtrust.science.imbalance import split_parameters
 from xtrust.science.cnn_catalog import sequence_config
 
-EXECUTION_STATES = ("DRAFT","READY","QUEUED","TRAINING","TRAINED","EVALUATED","FAILED","CANCELLED")
+EXECUTION_STATES = ("DRAFT","READY","QUEUED","TRAINING","TRAINED","EVALUATED","FAILED","CANCELLED","PRUNED")
 VALIDITY_STATES = ("CURRENT","STALE")
 ARENA_ROLES = ("UNRANKED","CHALLENGER","CHAMPION")
 ORIGINS = ("MANUAL","HPO","AUTOML")
@@ -277,6 +277,75 @@ class CandidateRegistry:
             self._transition(a,"TRAINED")
             a.artifact_sha256=receipt;a.experiment_id=experiment_id
             self._transition(a,"EVALUATED")
+
+    def record_search(self, run, report, workflow):
+        """Atomically ingest verified terminal trial receipts after the worker.
+        Events are recorded on publication, not fabricated live timestamps.
+        The search channel is independent of manual model/comparison runs.
+        """
+        from xtrust.application.model_search import _pool, OBJECTIVES
+        from collections import Counter
+        import math
+        import statistics
+        c=run["configuration"]
+        e=workflow.entries["search"]
+        if (run["channel"]!="search" or e.running!=e.revision
+                or digest(c)!=run["configuration_sha256"] or digest(report)!=run.get("artifact_sha256")
+                or report.get("configuration")!=c or report.get("schema")!="xtrust-search-report-v1"
+                or report.get("outer_test_used") is not False or report.get("outer_validation_used") is not False
+                or c["mode"] in ("test","holdout","nested") or c["origin"] not in ("HPO","AUTOML")
+                or any(a.run_id==run["run_id"] for a in self._attempts.values())):
+            raise ValueError("Search receipt identity or freshness mismatch")
+        pools={n:{digest(p) for p in _pool(c["task"],n,s)} for n,s in c["spaces"].items()}
+        trials=report["trials"]
+        if not 1<=len(trials)<=c["planned_trials"] or report["counts"]!=dict(Counter(t["status"] for t in trials)):
+            raise ValueError("Search inventory mismatch")
+        staged=[];seen=set();complete=[];experiment_ids=set()
+        context={k:c[k] for k in ("role_identity","validation_id","split_id","pipeline_id","mode","k","seed","gap")}
+        context.update(feature_approval_id=None,has_feature_draft=False)
+        for i,t in enumerate(trials,1):
+            name=t["model"];params=t["parameters"];key=digest(params);state=t["status"]
+            if (t["trial_id"]!=i or key not in pools.get(name,set()) or (name,key) in seen
+                    or state not in ("COMPLETE","FAILED","PRUNED") or type(t.get("preflight_passed")) is not bool
+                    or (state!="FAILED" and not t["preflight_passed"])):
+                raise ValueError("Invalid trial inventory")
+            seen.add((name,key))
+            values=t["fold_scores"]
+            if len(values)>c["folds"] or any(type(v) not in (int,float) or not math.isfinite(v) for v in values):
+                raise ValueError("Invalid trial fold evidence")
+            if state=="COMPLETE":
+                if (len(values)!=c["folds"] or t["score"]!=statistics.mean(values)
+                        or t.get("membership_sha256")!=c["membership_sha256"] or t.get("fold_mean",{}).get(c["objective"])!=t["score"]
+                        or not t.get("experiment_id") or t["experiment_id"] in experiment_ids
+                        or not isinstance(t.get("experiment_sha256"),str) or len(t["experiment_sha256"])!=64):
+                    raise ValueError("Invalid completed trial evidence")
+                experiment_ids.add(t["experiment_id"]);complete.append(t)
+            elif t["score"] is not None or not t.get("reason") or t.get("experiment_id"):
+                raise ValueError("Incomplete trial cannot claim a score")
+            raw,imb=split_parameters(params)
+            d=_definition(run["source_sha256"],c["task"],name,"tabular",
+                          dict(estimator=configuration(c["task"],name,raw),imbalance=imb),context,"validation")
+            body={k:v for k,v in d.items() if k!="candidate_id"}
+            body.update(origin=c["origin"],origin_reference=run["run_id"]+"/trial/"+str(i))
+            d=dict(candidate_id=digest(body),**body)
+            staged.append((d,t))
+        sign=1 if OBJECTIVES[c["task"]][c["objective"]]=="min" else -1
+        ranking=[t["trial_id"] for t in sorted(complete,key=lambda t:(sign*t["score"],t["trial_id"]))]
+        if report["ranking"]!=ranking or report["best_trial"]!=(ranking[0] if ranking else None) or report["status"]!=("COMPLETE" if ranking else "NO_VALID_TRIAL"):
+            raise ValueError("Search ranking mismatch")
+        for d,t in staged:
+            cid=d["candidate_id"]
+            a=Attempt(cid,run["run_id"],"search",e.running,run["configuration_sha256"],run["created_utc"])
+            self._transition(a,"DRAFT")
+            if t["preflight_passed"]:
+                for state in ("READY","QUEUED","TRAINING"):self._transition(a,state)
+            if t["status"]=="COMPLETE":
+                self._transition(a,"TRAINED");a.artifact_sha256=digest(t);a.experiment_id=t["experiment_id"]
+                self._transition(a,"EVALUATED")
+            else:
+                self._transition(a,t["status"])
+            self._definitions.setdefault(cid,canonical_json(d));self._attempts[(a.run_id,cid)]=a
+        return [d["candidate_id"] for d,_ in staged]
 
     def fail(self, run_id, cancelled=False):
         for a in self._group(run_id):

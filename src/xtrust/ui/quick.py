@@ -22,6 +22,7 @@ from xtrust.application.provenance import make_provenance, chart_provenance
 from xtrust.application.scientific_audit import audit_receipt, export_receipt, attach_artifact, runtime_identity
 from xtrust.application.unified_catalog import unified_specs
 from xtrust.application.model_selection import ManualSelection, preflight as selection_preflight, locked_selection_protocol, catalog_metadata
+from xtrust.application.model_search import prepare_search, run_search, preset as search_preset, objectives as search_objectives, export_search, SearchCancelled
 from xtrust.application.candidate_registry import CandidateRegistry, CHANNELS as CANDIDATE_CHANNELS
 from xtrust.application.comparison import compare, METRICS
 from xtrust.application.comparison_export import export_comparison
@@ -90,6 +91,8 @@ class LabThread(QThread):
         try:
             if self.task is compare:
                 self.ready.emit(self.task(*self.args[:-2], protocol=self.args[-2], feature_context=self.args[-1], progress=self.progress.emit, cancelled=self.isInterruptionRequested))
+            elif self.task is run_search:
+                self.ready.emit(self.task(*self.args, progress=self.progress.emit, cancelled=self.isInterruptionRequested))
             else:self.ready.emit(self.task(*self.args))
         except (ValueError,ArithmeticError,TypeError,KeyError,OSError,IndexError,RecursionError,ImportError,RuntimeError) as exc:self.failed.emit(str(exc))
 
@@ -98,11 +101,12 @@ from xtrust.application.sequence_training import run_csv_sequence, normalize_ui_
 from xtrust.application.sequence_training import sequence_specs
 
 
-RELEASE_CANDIDATE = "HF06-I-CANDIDATE"
+RELEASE_CANDIDATE = "HF06-J-CANDIDATE"
 
 
 class Bridge(QObject):
     workflowChanged = Signal()
+    searchChanged = Signal()
     cnnChanged = Signal()
     changed = Signal()
     telemetryChanged = Signal()
@@ -130,6 +134,11 @@ class Bridge(QObject):
         self.prep_worker = None
         self.lab_worker = None
         self.model_worker = None
+        self.search_worker = None
+        self.search_report = {}
+        self.search_error = ""
+        self.search_progress = {}
+        self.search_cancel_requested = False
         self.model_result = None
         self.model_summary = {}
         self.model_history = []
@@ -203,7 +212,7 @@ class Bridge(QObject):
         return "Aday kaydı kaydedildi" if turkish else "Candidate registry saved"
 
     def _make_run(self, channel, configuration):
-        upstream = self.provenance.get("prep", {}).get("run_id") if channel in ("model", "comparison", "validation", "science") else None
+        upstream = self.provenance.get("prep", {}).get("run_id") if channel in ("model", "comparison", "validation", "science", "search") else None
         return {**make_provenance(channel, self.data["sha256"], configuration, upstream), "runtime": runtime_identity()}
 
     def _workflow_start(self, channel, configuration):
@@ -247,7 +256,7 @@ class Bridge(QObject):
 
     def _any_busy(self):
         return bool(self.running or self.cnn_worker or self.science_worker or
-                    self.prep_worker or self.lab_worker or self.model_worker)
+                    self.prep_worker or self.lab_worker or self.model_worker or self.search_worker)
 
     @Property(bool, notify=cnnChanged)
     def cnnBusy(self):
@@ -431,7 +440,7 @@ class Bridge(QObject):
 
     @Slot(QUrl)
     def load(self, url):
-        if self.cnn_worker or self.running or self.science_worker or self.prep_worker or self.lab_worker or self.model_worker or not url.isLocalFile():
+        if self.cnn_worker or self.running or self.science_worker or self.prep_worker or self.lab_worker or self.model_worker or self.search_worker or not url.isLocalFile():
             return
         self.pipeline_registry.invalidate(); self.role_registry.clear(); self.workflow.reset(); self.model_revisions.clear(); self.provenance.clear(); self.workflowChanged.emit()
         self.cnn_result = {}; self.cnn_error = ""; self.cnnChanged.emit()
@@ -442,6 +451,7 @@ class Bridge(QObject):
         self.model_error = ""
         self.modelChanged.emit()
         self.lab_message = {}
+        self.search_report = {}; self.search_error = ""; self.search_progress = {}; self.searchChanged.emit()
         self.validation_plan = None
         self.prep_result = None
         self.prep_error = ""
@@ -510,7 +520,7 @@ class Bridge(QObject):
 
     @Property(bool, notify=prepChanged)
     def prepBusy(self):
-        return self.prep_worker is not None or self.lab_worker is not None or self.model_worker is not None or self.cnn_worker is not None
+        return self.prep_worker is not None or self.lab_worker is not None or self.model_worker is not None or self.cnn_worker is not None or self.search_worker is not None
 
     @Property('QVariantMap', notify=prepChanged)
     def prepSummary(self):
@@ -1038,6 +1048,113 @@ class Bridge(QObject):
             self.lab_message={"error":str(exc)};self.prepChanged.emit();return
         self._lab_start(compare,(self.explorer.records,self.prep_result,task,list(models),list(metrics),mode,k,seed,gap,protocol,None if draft is None else (roles,self.pipeline_registry,draft,feature_approval)),config)
 
+    @Property(bool, notify=searchChanged)
+    def searchBusy(self):
+        return self.search_worker is not None
+
+    @Property("QVariantMap", notify=searchChanged)
+    def searchSummary(self):
+        return self.search_report
+
+    @Property(str, notify=searchChanged)
+    def searchError(self):
+        return self.search_error
+
+    @Property("QVariantMap", notify=searchChanged)
+    def searchProgress(self):
+        return self.search_progress
+
+    @Slot(str,result="QVariantList")
+    def searchObjectives(self, task):
+        return search_objectives(task)
+
+    @Slot(str,"QVariantList",result=str)
+    def searchPreset(self, task, names):
+        try:
+            return json.dumps(search_preset(task,list(names)),indent=2,ensure_ascii=False)
+        except (ValueError,TypeError,KeyError):
+            return ""
+
+    @Slot(str,str,str,str,"QVariantList",str,int,int,bool,int)
+    def runSearch(self,task,origin,strategy,objective,names,draft,budget,search_seed,prune,patience):
+        if self._any_busy() or not self.explorer or not self.prep_result or not self.workflow.current("prep"):
+            return
+        self.search_error="";self.search_progress={}
+        try:
+            if not 0<len(draft)<=50000:raise ValueError("Search draft size exceeded")
+            def unique(pairs):
+                value={}
+                for key,item in pairs:
+                    if key in value:raise ValueError("Duplicate JSON key")
+                    value[key]=item
+                return value
+            spaces=json.loads(draft,object_pairs_hook=unique)
+            if not isinstance(spaces,dict) or len(names)!=len(set(names)) or set(spaces)!=set(names):
+                raise ValueError("Search draft must match the chosen models")
+            roles=self.role_registry.require_model(self.data["sha256"],self.prep_result.manifest,self.prep_result.manifest.get("role_identity"))
+            protocol=self.protocol_registry.require(self.data["sha256"],roles.identity)
+            config=prepare_search(self.prep_result,roles,self.pipeline_registry,protocol,task,origin,strategy,
+                                  objective,spaces,budget,search_seed,prune,patience)
+            self.search_worker=LabThread(run_search,(self.explorer.records,self.prep_result,roles,self.pipeline_registry,protocol,config),self)
+            self._workflow_start("search",config)
+        except (ValueError,TypeError,KeyError,RuntimeError,ArithmeticError) as exc:
+            self.search_error=str(exc);self.searchChanged.emit()
+            if self.search_worker is not None:
+                self.search_worker.deleteLater();self.search_worker=None
+            return
+        self.search_report={};self.search_cancel_requested=False
+        self.search_worker.progress.connect(self._search_progress)
+        self.search_worker.ready.connect(self._search_ready)
+        self.search_worker.failed.connect(self._search_failed)
+        self.search_worker.finished.connect(self._search_finished)
+        self.searchChanged.emit();self.prepChanged.emit();self.search_worker.start()
+
+    @Slot(int,int,str)
+    def _search_progress(self, done,total,model):
+        self.search_progress=dict(done=done,total=total,model=model);self.searchChanged.emit()
+
+    @Slot()
+    def cancelSearch(self):
+        if self.search_worker and self.workflow.status("search")=="RUNNING":
+            self.search_cancel_requested=True;self.search_worker.requestInterruption()
+
+    @Slot(object)
+    def _search_ready(self,report):
+        if self.search_cancel_requested:
+            self._search_failed("Search cancelled; no partial ranking published");return
+        try:
+            receipt=attach_artifact(self.provenance["search"],report,"search_report")
+            receipt["candidate_ids"]=self.candidate_registry.record_search(receipt,report,self.workflow)
+            self.provenance["search"]=receipt
+            self.search_report={**report,"provenance":receipt}
+            if report["status"]=="NO_VALID_TRIAL":
+                self.search_error="All trials failed or were pruned; no valid ranking"
+                self._workflow_fail("search")
+            else:self._workflow_complete("search")
+        except (ValueError,TypeError,KeyError,RuntimeError) as exc:
+            self._search_failed(str(exc));return
+        self.searchChanged.emit()
+
+    @Slot(str)
+    def _search_failed(self,error):
+        self.search_report={};self.search_error=error
+        self._workflow_fail("search",self.search_cancel_requested);self.searchChanged.emit()
+
+    @Slot()
+    def _search_finished(self):
+        if self.workflow.status("search")=="RUNNING":self._search_failed("Search terminated without a report")
+        self.search_worker.deleteLater();self.search_worker=None
+        self.searchChanged.emit();self.prepChanged.emit()
+
+    @Slot(bool,result=str)
+    def exportSearch(self,turkish):
+        if self._any_busy() or not self.workflow.current("search") or not self.search_report:return ""
+        path,_=QFileDialog.getSaveFileName(None,"Arama raporunu kaydet" if turkish else "Save search report","XTRUST_SEARCH.json","JSON (*.json)")
+        if not path:return ""
+        try:export_search(self.search_report,path)
+        except (ValueError,TypeError,OSError) as exc:return str(exc)
+        return "Arama raporu kaydedildi" if turkish else "Search report saved"
+
     @Slot(str,result="QVariantList")
     def unifiedSpecs(self, task):
         return unified_specs(task)
@@ -1326,6 +1443,9 @@ def main():
         bridge.lab_worker.wait()
     if bridge.model_worker:
         bridge.model_worker.wait()
+    if bridge.search_worker:
+        bridge.search_worker.requestInterruption()
+        bridge.search_worker.wait()
     if bridge.cnn_worker:
         bridge.cnn_worker.wait()
     del engine

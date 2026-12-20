@@ -43,3 +43,8 @@ HF06-H definitive gate: 986 PASS, 1 SKIP, 4 WARNING, exit 0; 25/25 unified gates
 HF06-H verified baseline HEAD 1095b3b8b26e9365071c93c49f3c07c9f14c9d3e / TREE 890e050703418ae71c12aae2a6d67a913e766b70; ZIP 6cd4f9f507f26e8baed125915eca9224a55e4f2337f2148a33d89444921c43db.
 Professional model discovery, filtered single/multi selection, train-only preflight, explicit READY stage and exact candidate handoff. See HF06_I_DEVELOPMENT_REPORT.md. Next HF06-J HPO/AutoML. Physical Windows/EXE remains NOT_RUN.
 HF06-I definitive gate: 1007 PASS, 1 SKIP, 4 WARNING, exit 0; 25/25 unified gates, 19/19 Qt/QML and 5/5 simulated scales. Physical Windows/EXE NOT_RUN. Evidence and tested manifest embedded.
+
+## Current development checkpoint: HF06-J-CANDIDATE (2026-12-20)
+HF06-I verified parent 832fe50bebf0d87acc3144a19b630a3d14ce57d0 / TREE c1084c02f8e81d0c92dfe1876db685927d45ff48; ZIP 5abb505c262e6d53f26542372fda22294564ddc9e175f3d3c52f4a343d70eb33.
+Offline bounded Grid, Random and Gaussian-process Bayesian HPO and AutoML on approved outer-training CV. Full-fold objectives, pruning/patience/cancellation controls, trial receipt registry, AURORA native UI. No outer validation/test fit or scoring, no Arena champion assignment or persisted fitted models. See HF06_J_DEVELOPMENT_REPORT.md. Next HF06-K Training Studio. Physical Windows/EXE NOT_RUN.
+HF06-J definitive gate: 1033 PASS, 1 SKIP, 4 WARNING, exit 0; 26/26 unified gates, 20/20 Qt/QML and 5/5 simulated scales. Physical Windows/EXE NOT_RUN. Evidence and tested manifest embedded.

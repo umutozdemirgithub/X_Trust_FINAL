@@ -16,7 +16,7 @@ ApplicationWindow {
         var controls=[targetBox,groupBox,timestampBox,idBox,modeBox,trainBox,valBox,imputationMode,
                       methodFamilyBox,featureBox,methodBox,predictorBox,predictor2,kBox,temporalCycle,unknownBox,taskBox,
                       cvMode,cvK,cvGap,cvTime,partitionBox,studioSource,studioOutput,studioFilter,
-                      taskModel,familyFilter,algorithm,validationMode,foldCount,gapCount,imbalanceMethod,imbalanceK,multiTask,multiAlgorithm]
+                      taskModel,familyFilter,algorithm,validationMode,foldCount,gapCount,imbalanceMethod,imbalanceK,multiTask,multiAlgorithm,stageProtocolChoice,searchTask,searchModel,searchStrategy,searchObjective,searchBudget,searchPatience]
         var indices=controls.map(function(c){return c.currentIndex})
         var params=modelPane.values,cnnParams=cnnPane.params,oldModel=modelPane.modelKey,oldTask=modelPane.taskKey
         localeSwitching=true
@@ -34,6 +34,7 @@ ApplicationWindow {
             syncWorkflow("comparison",modelPane.comparisonSignature)
             syncWorkflow("cnn",cnnPane.signature)
             syncWorkflow("multi",modelPane.multiSignature)
+            syncWorkflow("search",modelPane.searchSignature)
         })
     }
     function syncWorkflow(channel, signature) {
@@ -49,6 +50,7 @@ ApplicationWindow {
         syncWorkflow("comparison",modelPane.comparisonSignature)
         syncWorkflow("cnn",cnnPane.signature)
         syncWorkflow("multi",modelPane.multiSignature)
+        syncWorkflow("search",modelPane.searchSignature)
     }
     property var workflow: backend.workflowStatus
     property var workflowRunIds: backend.workflowRunIds
@@ -534,13 +536,14 @@ ApplicationWindow {
                         delegate: Rectangle {
                             required property var modelData; required property int index
                             readonly property string route: modelData[2]
-                            readonly property bool available: ["overview","data","analysis","prep","models","training","arena","experiments","report"].indexOf(route)>=0
+                            readonly property bool available: ["overview","data","analysis","prep","models","hpo","automl","training","arena","experiments","report"].indexOf(route)>=0
                             readonly property bool activeRoute:
                                 route==="overview"&&overviewPage ||
                                 route==="data"&&!overviewPage&&!cnnPage&&!sciencePage&&!prepPage&&!modelPage ||
                                 route==="analysis"&&sciencePage&&scienceTab!==6&&scienceTab!==7 ||
                                 route==="roles"&&rolesPage || route==="prep"&&prepPage&&!rolesPage ||
                                 route==="models"&&modelPage&&modelPane.tab===0&&!arenaPage ||
+                                route==="hpo"&&modelPage&&modelPane.tab===9 || route==="automl"&&modelPage&&modelPane.tab===10 ||
                                 route==="training"&&(cnnPage&&!arenaPage||modelPage&&modelPane.tab>=1&&modelPane.tab<=4) ||
                                 route==="arena"&&(cnnPage&&arenaPage||modelPage&&(modelPane.tab===8||arenaPage&&modelPane.tab===0)) ||
                                 route==="advisor"&&(sciencePage&&scienceTab===6||modelPage&&modelPane.tab===5) ||
@@ -553,12 +556,13 @@ ApplicationWindow {
                                 Image { smooth: true; mipmap: true; sourceSize.width: Math.ceil(width * 2); sourceSize.height: Math.ceil(height * 2); visible: !!route; Layout.preferredWidth: 19; Layout.preferredHeight: 19; source: visible ? "icons/nav"+modelData[3]+(dark?"d":"l")+".svg" : "" }
                                 Txt { visible: !compact; Layout.fillWidth: true; wrapMode: route==="roles"?Text.WordWrap:Text.NoWrap; elide: route==="roles"?Text.ElideNone:Text.ElideRight; text: t(modelData[0],modelData[1]); color: activeRoute ? accent : muted; opacity: route&&!available?0.55:1; font.pixelSize: route ? 13 : 10; font.bold: activeRoute }
                             }
-                            MouseArea { anchors.fill: parent; enabled: available&&!backend.cnnBusy&&!backend.modelBusy&&!backend.comparisonBusy; cursorShape: enabled?Qt.PointingHandCursor:Qt.ArrowCursor; onClicked: {
+                            MouseArea { anchors.fill: parent; enabled: available&&!backend.cnnBusy&&!backend.modelBusy&&!backend.comparisonBusy&&!backend.searchBusy; cursorShape: enabled?Qt.PointingHandCursor:Qt.ArrowCursor; onClicked: {
                                 win.overviewPage=false;win.cnnPage=false;win.sciencePage=false;win.rolesPage=false;win.prepPage=false;win.modelPage=false;win.arenaPage=false
                                 if(route==="overview"){win.overviewPage=true}
                                 else if(route==="data")win.openHub(0)
                                 else if(route==="prep"){win.prepPage=true}
                                 else if(route==="models")win.openModels()
+                                else if(route==="hpo"||route==="automl")modelPane.openSearch(route==="automl")
                                 else if(route==="training")win.openTraining(false)
                                 else if(route==="arena"){win.arenaPage=true;win.modelPage=true;compareMode.checked=true;modelPane.tab=backend.labSummary.kind==="comparison"?8:0}
                                 else if(route==="experiments"||route==="report"){win.modelPage=true;modelPane.tab=route==="experiments"?6:7}
@@ -583,7 +587,7 @@ ApplicationWindow {
                     Txt { text:t("Rows / Columns / Missing","Satır / Sütun / Eksik")+": "+(p.rows||0)+" / "+cols.length+" / "+missingCount }
                     Action { text:t("Open Data Hub","Veri Merkezini Aç"); onClicked:win.openHub(0) }
                     Txt { text:t("Workflow status","İş akışı durumu"); font.bold:true }
-                    Repeater { model:["science","prep","validation","model","comparison","cnn","multi"]
+                    Repeater { model:["science","prep","validation","model","comparison","cnn","multi","search"]
                         delegate: Card { required property string modelData; Layout.fillWidth:true; Layout.preferredHeight:42
                             Txt { anchors.centerIn:parent; text:modelData+" · "+win.workflowLabel(modelData) }
                         }
@@ -1909,7 +1913,7 @@ ApplicationWindow {
                                 Txt{visible:!!prepPane.scientificReceipt.receipt_sha256;Layout.fillWidth:true;font.bold:true;color:accent;text:t("Run lineage · current session","Deney zinciri · güncel oturum")}
                                 Repeater{model:prepPane.scientificReceipt.ledger||[]
                                     RowLayout{required property var modelData;Layout.fillWidth:true
-                                        Txt{Layout.preferredWidth:95;text:({prep:t("Pipeline","İşlem akışı"),model:t("Model","Model"),comparison:t("Arena","Arena"),cnn:"CNN",multi:t("Multi-target","Çoklu hedef"),validation:t("Validation","Doğrulama"),science:t("Science","Bilim")})[modelData.channel]}
+                                        Txt{Layout.preferredWidth:95;text:({prep:t("Pipeline","İşlem akışı"),model:t("Model","Model"),comparison:t("Arena","Arena"),cnn:"CNN",multi:t("Multi-target","Çoklu hedef"),validation:t("Validation","Doğrulama"),science:t("Science","Bilim"),search:t("Search","Arama")})[modelData.channel]||modelData.channel||"—"}
                                         Txt{Layout.fillWidth:true;elide:Text.ElideRight;text:(modelData.run_id||"—");color:muted;font.pixelSize:12}
                                         Txt{text:win.workflowLabel(modelData.channel);color:modelData.status==="CURRENT"?accent:muted;Layout.preferredWidth:145;wrapMode:Text.Wrap}
                                     }
@@ -2001,6 +2005,50 @@ ApplicationWindow {
                 property var filtered: discovery.filter(function(m){var i=familyFilter.currentIndex,q=modelSearch.text.trim().toLowerCase();return (i<=0 || i===1&&m.family==="classical" || i===2&&m.family==="deep" || i>=3&&m.category===categoryKeys[i]) && (m.label.toLowerCase().indexOf(q)>=0||m.key.indexOf(q)>=0)})
                 property var filteredTabular: filtered.filter(function(m){return m.protocol==="tabular"})
                 property var lockedSelection: backend.selectionProtocol
+                property bool searchAuto: false
+                property bool searchInitialized: false
+                property string searchTaskKey: searchTask.currentIndex===0?"regression":"classification"
+                property var searchCatalog: backend.modelSpecs(searchTaskKey)
+                property var searchAutoModels: []
+                property var searchNames: searchAuto?searchAutoModels:(searchCatalog[searchModel.currentIndex]?[searchCatalog[searchModel.currentIndex].key]:[])
+                property var searchResult: backend.searchSummary
+                property var searchTrials: searchResult.trials||[]
+                property bool searchCurrent: win.workflow.search==="CURRENT"
+                property var winningTrial: searchTrials.find(function(v){return v.trial_id===searchResult.best_trial})||({})
+                property string searchExportMessage:""
+                readonly property string searchSignature: JSON.stringify([win.p.sha256||"",searchAuto,searchTaskKey,searchNames,searchStrategy.currentIndex,searchObjective.currentIndex,searchBudget.currentIndex,searchSeed.text,searchPrune.checked,searchPatience.currentIndex,searchSpace.text])
+                onSearchSignatureChanged: win.syncWorkflow("search",searchSignature)
+                function refreshSearchDraft(){
+                    if(searchSpace&&!win.localeSwitching)searchSpace.text=backend.searchPreset(searchTaskKey,searchNames)
+                }
+                function resetSearchTask(){
+                    if(win.localeSwitching)return
+                    searchAutoModels=searchTaskKey==="regression"?["ridge","rf","linear"]:["logistic","rf","tree"]
+                    searchModel.currentIndex=searchTaskKey==="regression"?1:0
+                    searchObjective.currentIndex=searchTaskKey==="regression"?1:0
+                    refreshSearchDraft()
+                }
+                function openSearch(auto){
+                    win.openModels()
+                    var changed=!searchInitialized||searchAuto!==auto
+                    searchAuto=auto;tab=auto?10:9
+                    if(changed){
+                        searchInitialized=true
+                        searchTask.currentIndex=taskKey==="regression"?0:1
+                        resetSearchTask()
+                        if(!auto&&modelKey){
+                            var idx=searchCatalog.findIndex(function(v){return v.key===modelKey})
+                            if(idx>=0)searchModel.currentIndex=idx
+                        }
+                        refreshSearchDraft()
+                    }
+                }
+                function runSearch(){
+                    win.syncWorkflow("search",searchSignature)
+                    backend.runSearch(searchTaskKey,searchAuto?"AUTOML":"HPO",["grid","random","bayesian"][searchStrategy.currentIndex],
+                                      searchObjective.currentText,searchNames,searchSpace.text,Number(searchBudget.currentText),
+                                      Number(searchSeed.text),searchPrune.checked,searchAuto?0:Number(searchPatience.currentText))
+                }
                 property var stagedSelection: backend.stagedSelections[compareMode.checked?"comparison":"model"]||({})
                 property string selectionFeedback:""
                 function stageSelection(){
@@ -2101,7 +2149,7 @@ ApplicationWindow {
                     Txt{text:t("MODELLING / RESEARCH STUDIO","MODELLEME / ARAŞTIRMA STÜDYOSU");color:muted;font.pixelSize:12}
                     RowLayout{
                         Layout.fillWidth:true
-                        Txt{text:modelPane.tab===6?t("Experiments","Deneyler"):modelPane.tab===7?t("Report Center","Rapor Merkezi"):modelPane.tab===5?t("Model Advisor","Model Danışmanı"):modelPane.tab===8||win.arenaPage&&modelPane.tab===0?t("Model Arena","Model Arenası"):modelPane.tab===0?t("Model Selection","Model Seçimi"):t("Training Studio","Eğitim Stüdyosu");font.pixelSize:28;font.bold:true;Layout.fillWidth:true;wrapMode:Text.Wrap}
+                        Txt{text:modelPane.tab===9?t("Hyperparameter Optimization","Hiperparametre Optimizasyonu"):modelPane.tab===10?t("AutoML Engine","AutoML Motoru"):modelPane.tab===6?t("Experiments","Deneyler"):modelPane.tab===7?t("Report Center","Rapor Merkezi"):modelPane.tab===5?t("Model Advisor","Model Danışmanı"):modelPane.tab===8||win.arenaPage&&modelPane.tab===0?t("Model Arena","Model Arenası"):modelPane.tab===0?t("Model Selection","Model Seçimi"):t("Training Studio","Eğitim Stüdyosu");font.pixelSize:28;font.bold:true;Layout.fillWidth:true;wrapMode:Text.Wrap}
                         Action { objectName:"openSequenceArena";visible: win.arenaPage||modelPane.tab===8; text: t("Sequence Arena", "Zamansal Arena"); enabled: !backend.prepBusy&&!backend.cnnBusy; onClicked: win.openTraining(true) }
                         Action{visible:modelPane.tab===0;text:t("‹ Preprocessing","‹ Ön İşleme");onClicked:{win.modelPage=false;win.prepPage=true}}
                         Action{visible:modelPane.tab!==0;text:t("‹ Model Selection","‹ Model Seçimi");enabled:!backend.prepBusy;onClicked:win.openModels()}
@@ -2140,12 +2188,96 @@ ApplicationWindow {
                             Txt{objectName:"fittedFeatureSummary";visible:!!modelPane.metadata.target;Layout.fillWidth:true;wrapMode:Text.Wrap;color:accent;text:t("Fitted predictors (X): ","İşlenmiş girdiler (X): ")+modelPane.fittedFeatures.length+" · "+modelPane.fittedFeatures.join(", ")}
                             Txt{visible:!!modelPane.metadata.target;Layout.fillWidth:true;wrapMode:Text.Wrap;color:muted;text:t("Target (y): ","Hedef (y): ")+modelPane.metadata.target+t(" · Group: "," · Grup: ")+(modelPane.metadata.group_column||"—")+t(" · Timestamp: "," · Zaman: ")+(modelPane.metadata.timestamp_column||"—")}
                             Txt{visible:prepPane.dirty;Layout.fillWidth:true;wrapMode:Text.Wrap;color:hues[2];text:t("The preprocessing draft is not fitted. Run it before training.","Ön işleme taslağı çalıştırılmadı. Modelden önce akışı çalıştırın.")}
-                            Txt{visible:modelPane.tab!==0&&modelPane.tab!==8&&!!modelPane.d.id;Layout.fillWidth:true;wrapMode:Text.Wrap;color:accent;text:t("Displayed experiment: ","Görüntülenen deney: ")+(modelPane.d.model_label||modelPane.d.model)+" · "+modelPane.d.target+" · "+modelPane.d.mode}
+                            Txt{visible:modelPane.tab!==0&&modelPane.tab<8&&!!modelPane.d.id;Layout.fillWidth:true;wrapMode:Text.Wrap;color:accent;text:t("Displayed experiment: ","Görüntülenen deney: ")+(modelPane.d.model_label||modelPane.d.model)+" · "+modelPane.d.target+" · "+modelPane.d.mode}
                             Txt{visible:modelPane.tab>=1&&modelPane.tab<=4;Layout.fillWidth:true;color:muted;text:t("Run status: ","Çalıştırma durumu: ")+win.workflowLabel(compareMode.checked?"comparison":showMultiTarget.checked?"multi":"model")}
-                            Txt{visible:modelPane.tab>=1&&modelPane.tab!==8&&modelPane.resultStale;Layout.fillWidth:true;wrapMode:Text.Wrap;color:hues[2];text:t("Historical result — not the current training configuration.","Geçmiş sonuç — mevcut eğitim yapılandırmasına ait değil.")}
+                            Txt{visible:modelPane.tab>=1&&modelPane.tab<8&&modelPane.resultStale;Layout.fillWidth:true;wrapMode:Text.Wrap;color:hues[2];text:t("Historical result — not the current training configuration.","Geçmiş sonuç — mevcut eğitim yapılandırmasına ait değil.")}
                             ProgressBar{visible:modelPane.tab!==0&&backend.modelBusy;indeterminate:true;Layout.fillWidth:true}
-                            Txt{visible:modelPane.tab!==0&&backend.modelError!=="";Layout.fillWidth:true;wrapMode:Text.Wrap;color:hues[2];text:backend.modelError}
+                            Txt{visible:modelPane.tab!==0&&modelPane.tab<9&&backend.modelError!=="";Layout.fillWidth:true;wrapMode:Text.Wrap;color:hues[2];text:backend.modelError}
                             Txt{visible:modelPane.notice!=="";Layout.fillWidth:true;wrapMode:Text.Wrap;color:accent;text:modelPane.notice}
+                        }
+                    }
+                    Card{objectName:"searchConfigPanel";visible:modelPane.tab===9||modelPane.tab===10;Layout.fillWidth:true;implicitHeight:searchCfg.implicitHeight+26
+                        ColumnLayout{id:searchCfg;anchors.fill:parent;anchors.margins:13;spacing:10
+                            Txt{font.bold:true;font.pixelSize:18;text:modelPane.searchAuto?t("Multi-model search","Çoklu model araması"):t("Single-model search","Tek model araması")}
+                            Txt{Layout.fillWidth:true;wrapMode:Text.Wrap;color:modelPane.lockedSelection.validation_id?accent:hues[2];text:modelPane.lockedSelection.validation_id?t("Locked CV: ","Kilitli CV: ")+modelPane.lockedSelection.mode+" · "+modelPane.lockedSelection.folds+t(" folds · training seed "," fold · eğitim seed ")+modelPane.lockedSelection.seed:t("Approve preprocessing and CV first.","Önce ön işleme ve CV protokolünü onaylayın.")}
+                            Txt{Layout.fillWidth:true;wrapMode:Text.Wrap;color:muted;text:t("Search fits and scores only outer-training CV folds. No outer validation/test fit or scoring. Scores are conditional on this search, not final generalization.","Arama yalnız dış eğitim CV foldlarında fit ve skor üretir. Dış doğrulama/test fit veya skoru yoktur. Skorlar bu aramaya koşulludur; nihai genelleme değildir.")}
+                            GridLayout{Layout.fillWidth:true;columns:modelPane.availableWidth>750?2:1;columnSpacing:12
+                                ColumnLayout{Layout.fillWidth:true
+                                    Txt{text:t("Problem","Problem");color:muted}
+                                    ScienceCombo{id:searchTask;objectName:"searchTask";Layout.fillWidth:true;model:[t("Regression","Regresyon"),t("Classification","Sınıflandırma")];enabled:!backend.prepBusy;onActivated:modelPane.resetSearchTask()}
+                                }
+                                ColumnLayout{visible:!modelPane.searchAuto;Layout.fillWidth:true
+                                    Txt{text:t("Estimator","Model");color:muted}
+                                    ScienceCombo{id:searchModel;objectName:"searchModel";Layout.fillWidth:true;model:modelPane.searchCatalog.map(function(v){return v.label});enabled:!backend.prepBusy;onActivated:modelPane.refreshSearchDraft()}
+                                }
+                                ColumnLayout{Layout.fillWidth:true
+                                    Txt{text:t("Search strategy","Arama stratejisi");color:muted}
+                                    ScienceCombo{id:searchStrategy;objectName:"searchStrategy";Layout.fillWidth:true;model:["Grid Search","Random Search",t("Bayesian (Gaussian process)","Bayesian (Gauss süreci)")];enabled:!backend.prepBusy}
+                                }
+                                ColumnLayout{Layout.fillWidth:true
+                                    Txt{text:t("Optimization objective (fold mean)","Optimizasyon hedefi (fold ortalaması)");color:muted}
+                                    ScienceCombo{id:searchObjective;objectName:"searchObjective";Layout.fillWidth:true;model:backend.searchObjectives(modelPane.searchTaskKey);currentIndex:1;enabled:!backend.prepBusy}
+                                }
+                                ColumnLayout{Layout.fillWidth:true
+                                    Txt{text:t("Maximum trials","Maksimum deneme");color:muted}
+                                    ScienceCombo{id:searchBudget;objectName:"searchBudget";Layout.fillWidth:true;model:[2,4,6,8,12,16,24];currentIndex:1;enabled:!backend.prepBusy}
+                                }
+                                ColumnLayout{Layout.fillWidth:true
+                                    Txt{text:t("Search seed (separate from fit seed)","Arama seed (eğitim seed'inden ayrı)");color:muted}
+                                    TextField{id:searchSeed;objectName:"searchSeed";Layout.fillWidth:true;text:"42";validator:IntValidator{bottom:0;top:2147483647} enabled:!backend.prepBusy;color:ink;background:Rectangle{color:bg;border.color:edge;radius:7}}
+                                }
+                            }
+                            ColumnLayout{visible:modelPane.searchAuto;Layout.fillWidth:true
+                                Txt{font.bold:true;text:t("Candidate models (2–8)","Aday modeller (2–8)")+" · "+modelPane.searchAutoModels.length}
+                                GridLayout{Layout.fillWidth:true;columns:modelPane.availableWidth>850?3:2
+                                    Repeater{model:modelPane.searchCatalog
+                                        ThemeCheck{required property var modelData;objectName:"search_auto_"+modelData.key;Layout.fillWidth:true;Layout.preferredWidth:1;text:modelData.label;checked:modelPane.searchAutoModels.indexOf(modelData.key)>=0;enabled:!backend.prepBusy&&(checked||modelPane.searchAutoModels.length<8);onClicked:{modelPane.searchAutoModels=modelPane.toggleChoice(modelPane.searchAutoModels,modelData.key,checked);modelPane.refreshSearchDraft()}}
+                                    }
+                                }
+                            }
+                            RowLayout{Layout.fillWidth:true
+                                ThemeCheck{id:searchPrune;objectName:"searchPrune";text:t("Median prefix pruning","Medyan fold pruning");enabled:!backend.prepBusy}
+                                Txt{visible:!modelPane.searchAuto;text:t("Search patience (0 = off)","Arama sabrı (0 = kapalı)");color:muted}
+                                ScienceCombo{id:searchPatience;objectName:"searchPatience";visible:!modelPane.searchAuto;model:[0,2,3,4,5,10];Layout.preferredWidth:100;enabled:!backend.prepBusy}
+                            }
+                            Txt{Layout.fillWidth:true;wrapMode:Text.Wrap;color:muted;text:t("Pruned trials are never ranked. Median pruning compares completed same-model prefixes on the same folds. DNN early stopping is controlled by fixed training parameters.","Budanan denemeler sıralanmaz. Medyan pruning aynı modelin aynı fold öneklerini karşılaştırır. DNN erken durdurma sabit eğitim parametreleriyle kontrol edilir.")}
+                            RowLayout{Layout.fillWidth:true
+                                Txt{Layout.fillWidth:true;text:t("Explicit search space / fixed parameters","Açık arama uzayı / sabit parametreler");font.bold:true}
+                                Action{objectName:"searchResetPreset";text:t("Reset preset","Önerilen uzay");enabled:!backend.prepBusy;onClicked:modelPane.refreshSearchDraft()}
+                            }
+                            TextArea{id:searchSpace;objectName:"searchSpace";Layout.fillWidth:true;Layout.preferredHeight:160;enabled:!backend.prepBusy;color:ink;wrapMode:TextEdit.Wrap;font.family:"Consolas";font.pixelSize:12;background:Rectangle{color:bg;border.color:edge;radius:7}}
+                            RowLayout{Layout.fillWidth:true
+                                Action{objectName:"runSearch";Layout.fillWidth:true;primary:true;text:t("Run validation search","Doğrulama aramasını başlat");enabled:!!modelPane.lockedSelection.validation_id&&["test","holdout","nested"].indexOf(modelPane.lockedSelection.mode)<0&&!prepPane.dirty&&!backend.prepBusy&&!backend.busy&&!backend.scienceBusy&&searchSeed.acceptableInput&&searchSpace.text.length>0&&(modelPane.searchAuto?modelPane.searchNames.length>=2&&modelPane.searchNames.length<=Number(searchBudget.currentText):modelPane.searchNames.length===1);onClicked:modelPane.runSearch()}
+                                Action{objectName:"cancelSearch";visible:backend.searchBusy;text:t("Cancel","İptal");onClicked:backend.cancelSearch()}
+                            }
+                            ProgressBar{visible:backend.searchBusy;Layout.fillWidth:true;from:0;to:Math.max(1,backend.searchProgress.total||1);value:backend.searchProgress.done||0;indeterminate:!backend.searchProgress.total}
+                            Txt{visible:backend.searchBusy;Layout.fillWidth:true;text:(backend.searchProgress.done||0)+" / "+(backend.searchProgress.total||0)+" · "+(backend.searchProgress.model||"")}
+                            Txt{objectName:"searchRunStatus";Layout.fillWidth:true;text:t("Run status: ","Çalıştırma durumu: ")+win.workflowLabel("search");color:modelPane.searchCurrent?accent:muted}
+                            Txt{visible:!!backend.searchError;Layout.fillWidth:true;wrapMode:Text.Wrap;color:hues[2];text:backend.searchError}
+                        }
+                    }
+                    Card{objectName:"searchResultsPanel";visible:(modelPane.tab===9||modelPane.tab===10)&&modelPane.searchTrials.length>0;Layout.fillWidth:true;implicitHeight:searchResults.implicitHeight+26
+                        ColumnLayout{id:searchResults;anchors.fill:parent;anchors.margins:13;spacing:9
+                            Txt{font.bold:true;font.pixelSize:18;text:t("Trial results","Deneme sonuçları")}
+                            Txt{visible:!modelPane.searchCurrent;Layout.fillWidth:true;wrapMode:Text.Wrap;color:hues[2];text:t("Historical or incomplete search — not current selection evidence.","Geçmiş veya eksik arama — güncel seçim kanıtı değildir.")}
+                            Txt{Layout.fillWidth:true;wrapMode:Text.Wrap;color:accent;font.bold:true;text:modelPane.winningTrial.model?t("Best validation trial: ","En iyi doğrulama denemesi: ")+modelPane.winningTrial.model+" #"+modelPane.winningTrial.trial_id+" · "+modelPane.searchResult.configuration.objective+" = "+Number(modelPane.winningTrial.score).toPrecision(6):t("No valid trial","Geçerli deneme yok")}
+                            Txt{Layout.fillWidth:true;wrapMode:Text.Wrap;color:muted;text:t("Completed / pruned / failed: ","Tamamlanan / budanan / başarısız: ")+((modelPane.searchResult.counts||{}).COMPLETE||0)+" / "+((modelPane.searchResult.counts||{}).PRUNED||0)+" / "+((modelPane.searchResult.counts||{}).FAILED||0)+" · "+(modelPane.searchResult.stop_reason||"")}
+                            Plot{sourceChannel:"search";objectName:"searchHistoryPlot";heading:t("Validation objective per completed trial","Tamamlanan deneme doğrulama hedefi");kind:"scatter";points:modelPane.searchTrials.filter(function(v){return v.status==="COMPLETE"}).map(function(v){return [v.trial_id,v.score]});xLabel:t("Trial","Deneme");yLabel:(modelPane.searchResult.configuration||{}).objective||"";subtitle:t("Full locked-fold mean; no test scores","Kilitli fold ortalaması; test skoru yok")}
+                            Repeater{model:modelPane.searchTrials
+                                delegate:Rectangle{required property var modelData;Layout.fillWidth:true;implicitHeight:trialRow.implicitHeight+20;radius:8;color:bg;border.color:modelData.trial_id===modelPane.searchResult.best_trial?accent:edge
+                                    ColumnLayout{id:trialRow;anchors.fill:parent;anchors.margins:10;spacing:4
+                                        RowLayout{Layout.fillWidth:true
+                                            Txt{Layout.fillWidth:true;wrapMode:Text.Wrap;font.bold:true;text:"#"+modelData.trial_id+" · "+modelData.model+" · "+modelData.status;color:modelData.status==="COMPLETE"?accent:modelData.status==="FAILED"?hues[2]:muted}
+                                            Txt{text:modelData.score===null?"—":Number(modelData.score).toPrecision(6)+(modelData.fold_sd===null?"":" ± "+Number(modelData.fold_sd).toPrecision(3));font.bold:true}
+                                        }
+                                        Txt{Layout.fillWidth:true;wrapMode:Text.Wrap;color:muted;text:JSON.stringify(modelData.parameters)}
+                                        Txt{visible:!!modelData.reason;Layout.fillWidth:true;wrapMode:Text.Wrap;color:hues[2];text:modelData.reason||""}
+                                    }
+                                }
+                            }
+                            Action{objectName:"exportSearch";Layout.fillWidth:true;text:t("Export search report (JSON)","Arama raporunu aktar (JSON)");enabled:modelPane.searchCurrent&&!backend.prepBusy;onClicked:modelPane.searchExportMessage=backend.exportSearch(win.turkish)}
+                            Txt{visible:!!modelPane.searchExportMessage;Layout.fillWidth:true;wrapMode:Text.Wrap;text:modelPane.searchExportMessage}
+                            Txt{Layout.fillWidth:true;wrapMode:Text.Wrap;color:muted;text:t("Completed trials are recorded in Experiments / Candidate Registry. No Arena champion is assigned automatically.","Tamamlanan denemeler Deneyler / Aday Kaydına kaydedilir. Otomatik Arena şampiyonu atanmaz.")}
                         }
                     }
                     Card{visible:modelPane.tab===1&&!compareMode.checked&&showMultiTarget.checked;Layout.fillWidth:true;implicitHeight:multiCfg.implicitHeight+26

@@ -150,7 +150,7 @@ def _charts(task, predictions, labels):
     return result
 
 
-def run_experiment(records,prepared,task,name,mode,k,seed,gap,param,protocol=None):
+def run_experiment(records,prepared,task,name,mode,k,seed,gap,param,protocol=None, *, fold_observer=None, cancelled=None):
     import numpy as np
     import sklearn, scipy, psutil
     from sklearn.exceptions import ConvergenceWarning
@@ -189,6 +189,8 @@ def run_experiment(records,prepared,task,name,mode,k,seed,gap,param,protocol=Non
         plan = training_plan(protocol, prepared, mode, k, seed, gap)
     else:
         plan=None if mode in ("holdout","test") else plan_validation(records,prepared,mode,k,seed,m["source_columns"].index(ts) if ts else -1,gap)
+    if fold_observer is not None and (protocol is None or mode in ("holdout","test","nested")):
+        raise ValueError("Fold observer requires locked ordinary CV")
     nested=None
     if mode=="nested":
         from xtrust.science.nested_training import run_nested
@@ -204,6 +206,7 @@ def run_experiment(records,prepared,task,name,mode,k,seed,gap,param,protocol=Non
     quantile=chosen.get("quantile") if name=="quantile" else None
     with threadpool_limits(limits=1):
         for n,fold in enumerate(folds,1):
+            if cancelled and cancelled():raise ValueError("Training cancelled")
             if nested: chosen=nested["folds"][n-1]["selected"]
             fit=refit_fold(records,m,fold) if fold else prepared
             if any(s["kind"]=="exact_target_copy" for s in fit.manifest["leakage_flags"]):
@@ -344,6 +347,7 @@ def run_experiment(records,prepared,task,name,mode,k,seed,gap,param,protocol=Non
                 summary["training_loss"]={"metric":"RMSE" if task=="regression" else "Log Loss",
                                           "scope":"fold_train_only","values":curve}
             summaries.append(summary)
+            if fold_observer is not None:fold_observer(summary)
             for j,i in enumerate(va):
                 predictions.append({"record":i,"fold":n,"actual":a[j].item(),"predicted":pred[j].item(),
                                     **({"probabilities":prob[j].tolist()} if multi else {"probability":float(prob[j])} if prob is not None else {}),

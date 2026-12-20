@@ -36,7 +36,7 @@ def evidence(tmp_path, *, failed=False, bad_log=False, bad_status=False, unautho
         blocked=bool(code)
     if bad_status:records[-1]["status"]="PASS"
     if bad_log:logs[stage_names()[0]+".log"]=b"tampered"
-    report=dict(schema="xtrust-hf06-i-acceptance-v1",release=RELEASE,target="source",build_requested=False,
+    report=dict(schema="xtrust-hf06-j-acceptance-v1",release=RELEASE,target="source",build_requested=False,
                 source_manifest_sha256=hashlib.sha256(manifest.read_bytes()).hexdigest(),
                 automated_status="FAIL" if failed else "PASS",
                 physical_acceptance="PASS" if unauthorized else "PENDING_INDEPENDENT_REVIEW",stages=records)
@@ -60,7 +60,7 @@ def test_tampered_or_promoted_evidence_rejected(tmp_path,kwargs):
 def test_simulated_startup_contract():
     r=dict(release=RELEASE,title="Research Studio "+RELEASE,visible=True,workflow_ready=True,
            required_objects={k:True for k in ("preprocessingPane","modelPane","cnnTrainingPane","scientificAuditPanel")},
-           workflow_status={k:"NOT_RUN" for k in ("prep","model","comparison","cnn","multi","validation","science")},
+           workflow_status={k:"NOT_RUN" for k in ("prep","model","comparison","cnn","multi","validation","science","search")},
            width=1440,height=900,minimum_width=760,minimum_height=650,device_pixel_ratio=1.25)
     assert len(SCALES)==5 and validate(r,1.25)
     assert not validate(r,1.5)

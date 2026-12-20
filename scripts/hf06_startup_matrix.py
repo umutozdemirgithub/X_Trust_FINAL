@@ -8,14 +8,14 @@ import sys
 import tempfile
 
 SCALES=(1.0,1.25,1.5,1.75,2.0)
-RELEASE="HF06-I-CANDIDATE"
+RELEASE="HF06-J-CANDIDATE"
 
 def validate(report, scale):
     required={"preprocessingPane","modelPane","cnnTrainingPane","scientificAuditPanel"}
     return (report["release"]==RELEASE and RELEASE in report["title"]
             and report["visible"] is True and report["workflow_ready"] is True
             and set(report["required_objects"])==required and all(report["required_objects"].values())
-            and set(report["workflow_status"])=={"prep","model","comparison","cnn","multi","validation","science"}
+            and set(report["workflow_status"])=={"prep","model","comparison","cnn","multi","validation","science","search"}
             and set(report["workflow_status"].values())=={"NOT_RUN"}
             and report["width"]>=report["minimum_width"] and report["height"]>=report["minimum_height"]
             and abs(report["device_pixel_ratio"]-scale)<.05)
@@ -42,7 +42,7 @@ def main():
             if not validate(report,scale):
                 raise ValueError(f"Startup report mismatch at {scale}: {report}")
             print(json.dumps({"simulated_scale":scale,**report}),flush=True)
-    print("HF06-I STARTUP MATRIX 5/5 PASS")
+    print("HF06-J STARTUP MATRIX 5/5 PASS")
 
 if __name__=="__main__":
     main()

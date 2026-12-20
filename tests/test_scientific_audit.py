@@ -50,11 +50,11 @@ def test_stale_current_and_upstream_gate():
     run=make_provenance("science",SOURCE,{"scope":"train_only"},r["prep"]["run_id"])
     r["science"]=attach_artifact(run,{"training_only":True},"science_dashboard")
     receipt=audit_receipt(p,w,r)
-    assert receipt["ledger"][-1]["upstream_run_id"]==r["prep"]["run_id"]
+    assert next(v for v in receipt["ledger"] if v["channel"]=="science")["upstream_run_id"]==r["prep"]["run_id"]
     bad=copy.deepcopy(r);bad["science"]["upstream_run_id"]="wrong"
     with pytest.raises(ValueError,match="upstream"):audit_receipt(p,w,bad)
     w.update("science","changed")
-    stale=audit_receipt(p,w,r)["ledger"][-1]
+    stale=next(v for v in audit_receipt(p,w,r)["ledger"] if v["channel"]=="science")
     assert stale=={"channel":"science","status":"STALE"}
     w.update("prep","changed")
     with pytest.raises(ValueError,match="Current"):audit_receipt(p,w,r)
